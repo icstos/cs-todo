@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
+from cs_todo.models.enums import Section
 from cs_todo.models.events import Notice, Shortcut
 from cs_todo.models.state import AppState, TaskDraft, ViewState
 
@@ -35,6 +36,8 @@ class TodoViewModel(Protocol):
     def claim_notice(self) -> Notice | None: ...
 
     def bootstrap(self) -> None: ...
+
+    def select_section(self, section: Section) -> None: ...
 
     def set_category(self, value: str) -> None: ...
 

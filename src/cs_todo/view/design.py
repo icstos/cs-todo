@@ -22,6 +22,11 @@ __all__ = [
     "BRAND_PRIMARY",
     "CATEGORY_COLOR",
     "CATEGORY_ICON",
+    "SIDEBAR_HEADER_PADDING",
+    "SIDEBAR_ROW_PADDING",
+    "SIDEBAR_SELECTED_BAR",
+    "SIDEBAR_TITLE_SIZE",
+    "SIDEBAR_WIDTH",
     "PRIORITY_COLOR",
     "PRIORITY_FILL",
     "PRIORITY_ON",
@@ -45,6 +50,15 @@ WINDOW_WIDTH: int = 1024
 WINDOW_HEIGHT: int = 720
 WINDOW_MIN_WIDTH: int = 820
 WINDOW_MIN_HEIGHT: int = 560
+
+#: 侧栏几何量，与 cs-project-management / cstos 通讯录列同值，保证并排时
+#: 是同一套视觉语言：纯文字标题 + 淡底左竖条选中 + 单行内容。
+#: 四元组顺序统一为 (left, right, top, bottom)。
+SIDEBAR_WIDTH: int = 208
+SIDEBAR_TITLE_SIZE: int = ui.FONT_SIZE["headline"]  # 20
+SIDEBAR_HEADER_PADDING: tuple[int, int, int, int] = (16, 16, 14, 10)
+SIDEBAR_ROW_PADDING: tuple[int, int, int, int] = (10, 14, 10, 10)
+SIDEBAR_SELECTED_BAR: int = 3
 
 #: 文本层级：角色名随主题解析，不写死浅色专用色值。
 TEXT_PRIMARY: str = ui.Colors.ON_SURFACE

@@ -10,19 +10,55 @@ from collections.abc import Callable
 
 import ui
 
-from cs_todo.models.enums import Category, Priority
+from cs_todo.models.enums import Category, Priority, Section
 from cs_todo.models.state import TaskDraft, ViewState
-from cs_todo.view.design import PRIORITY_COLOR, TEXT_PRIMARY, TEXT_SECONDARY
+from cs_todo.view.design import (
+    PRIORITY_COLOR,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SECONDARY,
+)
 from cs_todo.view.filter_bar import FilterBar
 from cs_todo.view.formatting import format_today
 from cs_todo.view.hooks import use_notices, use_shortcuts, use_vm
 from cs_todo.view.progress import CompletionRing
 from cs_todo.view.search_bar import SearchBar
+from cs_todo.view.sidebar import Sidebar
 from cs_todo.view.task_form import FormRegistry, TaskForm
 from cs_todo.view.task_item import TaskItem
 from cs_todo.viewmodel.ports import TodoViewModel
 
-__all__ = ["App"]
+__all__ = ["App", "background_placeholder"]
+
+
+def background_placeholder() -> ui.Control:
+    """后台任务占位：内容暂为空，只给一句明确的说明，不暴露新建入口。"""
+    return ui.Container(
+        expand=True,
+        alignment=ui.Alignment.CENTER,
+        content=ui.Column(
+            controls=[
+                ui.Icon(
+                    ui.Icons.HOURGLASS_TOP,
+                    size=ui.ICON_SIZE["lg"],
+                    color=TEXT_MUTED,
+                ),
+                ui.Text(
+                    "后台任务",
+                    size=ui.FONT_SIZE["title"],
+                    weight=ui.FontWeight.W_600,
+                    color=TEXT_PRIMARY,
+                ),
+                ui.Text(
+                    "内容暂为空",
+                    size=ui.FONT_SIZE["small"],
+                    color=TEXT_SECONDARY,
+                ),
+            ],
+            spacing=ui.SPACE["2"],
+            horizontal_alignment=ui.CrossAxisAlignment.CENTER,
+        ),
+    )
 
 
 def _empty_state(state: ViewState, on_add: Callable[[], None]) -> ui.Control:
@@ -76,7 +112,7 @@ def App(*, vm: TodoViewModel) -> ui.Control:
     use_shortcuts(page, vm)
 
     state = vm.view
-    form_registry: FormRegistry = ui.use_ref(lambda: {}).current
+    form_registry: FormRegistry = ui.use_ref(dict).current
 
     def save_from_form() -> None:
         """保存按钮在对话框操作区，值从表单登记的数据对象读取。"""
@@ -205,7 +241,7 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         )
 
     # ---------------------------------------------------------------- 页面
-    return ui.Container(
+    today_page: ui.Control = ui.Container(
         content=ui.Column(
             controls=[
                 ui.Container(
@@ -272,4 +308,20 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         bgcolor=ui.Colors.SURFACE,
         expand=True,
         padding=ui.Padding.only(top=ui.SPACE["2"]),
+    )
+
+    content = (
+        today_page
+        if state.section is Section.TODAY
+        else background_placeholder()
+    )
+    return ui.Row(
+        expand=True,
+        spacing=0,
+        # 拉伸到全高，侧栏内的 Container(expand=True) 才能顶住底部留白。
+        vertical_alignment=ui.CrossAxisAlignment.STRETCH,
+        controls=[
+            Sidebar(section=state.section, on_select=vm.select_section),
+            ui.Container(content=content, expand=True),
+        ],
     )

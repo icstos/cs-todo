@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-__all__ = ["Category", "FilterStatus", "Priority", "TaskStatus", "ToastTone"]
+__all__ = ["Category", "FilterStatus", "Priority", "Section", "TaskStatus", "ToastTone"]
+
+
+class Section(StrEnum):
+    """左侧子菜单：任务管理的两个视图分区。"""
+
+    TODAY = "today"
+    BACKGROUND = "background"
 
 
 class Priority(StrEnum):

@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TypedDict
 
-from cs_todo.models.enums import Category, Priority
+from cs_todo.models.enums import Category, Priority, Section
 from cs_todo.models.task import Task
 
 __all__ = ["AppState", "TaskChanges", "TaskDraft", "ViewState"]
@@ -23,6 +23,7 @@ class AppState:
     """视图模型的原始状态。"""
 
     tasks: tuple[Task, ...] = ()
+    section: Section = Section.TODAY
     category: str = "all"
     status: str = "all"
     focus_mode: bool = False
@@ -39,6 +40,7 @@ class ViewState:
 
     all_tasks: tuple[Task, ...]
     visible_tasks: tuple[Task, ...]
+    section: Section
     completed: int
     total: int
     category: str

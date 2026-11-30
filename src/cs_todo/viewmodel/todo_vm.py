@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from cs_todo.models.enums import TaskStatus, ToastTone
+from cs_todo.models.enums import Section, TaskStatus, ToastTone
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.events import Shortcut
 from cs_todo.models.state import AppState, TaskChanges, TaskDraft, ViewState
@@ -53,6 +53,7 @@ class TodoViewModelImpl(ViewModel[AppState]):
             self._view_cache = ViewState(
                 all_tasks=state.tasks,
                 visible_tasks=visible,
+                section=state.section,
                 completed=completed,
                 total=total,
                 category=state.category,
@@ -86,6 +87,13 @@ class TodoViewModelImpl(ViewModel[AppState]):
         """首次装载任务；在视图挂载前调用，首帧即为最终数据。"""
         self._set(tasks=tuple(self._service.list_tasks()))
         self._flush()
+
+    # ------------------------------------------------------------------ 子菜单
+    def select_section(self, section: Section) -> None:
+        """切换左侧子菜单分区；切回时保持原有筛选与任务快照不变。"""
+        if section != self._state.section:
+            self._set(section=section)
+            self._flush()
 
     # ------------------------------------------------------------------ 筛选条件
     def set_category(self, value: str) -> None:
