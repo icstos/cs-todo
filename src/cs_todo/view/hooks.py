@@ -18,7 +18,37 @@ from cs_todo.models.events import Shortcut
 from cs_todo.view.feedback import show_toast
 from cs_todo.viewmodel.ports import TodoViewModel
 
-__all__ = ["use_notices", "use_shortcuts", "use_vm"]
+__all__ = ["chain_keyboard_handlers", "use_notices", "use_shortcuts", "use_vm"]
+
+
+def chain_keyboard_handlers(
+    previous: Callable[[ui.KeyboardEvent], None] | None,
+    handler: Callable[[ui.KeyboardEvent], None],
+) -> Callable[[ui.KeyboardEvent], None]:
+    """把新处理器接在旧处理器之前，返回组合后的单一回调。
+
+    嵌入宿主时 ``page.on_keyboard_event`` 已经被外壳占用（全局搜索等）。
+    直接覆盖会让双方互相抢线；这里串成一条链，先给新处理器，再给旧处理器。
+    用 ``try/finally`` 保证新处理器失败时旧处理器仍收到事件。
+
+    Args:
+        previous: 页面上原有的处理器，独立运行时为 ``None``。
+        handler: 本次要接入的处理器。
+
+    Returns:
+        可直接赋给 ``page.on_keyboard_event`` 的回调；``previous`` 为空时就是
+        ``handler`` 本身，独立运行的行为完全不变。
+    """
+    if previous is None:
+        return handler
+
+    def chained(event: ui.KeyboardEvent) -> None:
+        try:
+            handler(event)
+        finally:
+            previous(event)
+
+    return chained
 
 
 def use_vm(vm: TodoViewModel, set_revision: Callable[[int], None]) -> None:
@@ -51,16 +81,28 @@ def use_notices(page: ui.Page, vm: TodoViewModel) -> None:
 
 
 def use_shortcuts(page: ui.Page, vm: TodoViewModel) -> None:
-    """绑定页面级快捷键，视图只做事件翻译。"""
+    """绑定页面级快捷键，视图只做事件翻译。
+
+    页面若已有处理器（宿主外壳的全局搜索），会串成一条链而不是覆盖；
+    带 Shift 的组合保留给宿主与系统，避免 Ctrl+Shift+F 同时打开全局搜索
+    又把待办搜索框聚焦。
+    """
 
     def setup() -> Callable[[], None]:
+        previous = getattr(page, "on_keyboard_event", None)
+
         def handler(event: ui.KeyboardEvent) -> None:
+            if getattr(event, "shift", False):
+                return
             vm.on_shortcut(Shortcut(key=event.key, ctrl=bool(event.ctrl)))
 
-        page.on_keyboard_event = handler
+        chained = chain_keyboard_handlers(previous, handler)
+        page.on_keyboard_event = chained
 
         def cleanup() -> None:
-            page.on_keyboard_event = None
+            # 只有仍由本钩子持有才恢复；后来者已接管时不反向覆盖。
+            if getattr(page, "on_keyboard_event", None) is chained:
+                page.on_keyboard_event = previous
 
         return cleanup
 
