@@ -1,18 +1,22 @@
-"""日历分区：一张占满内容区的月历，任务直接落在格子里。
+"""日历分区：一块占满内容区的日历，三种粒度共用同一个锚点。
 
-每一格就是那一天的**简易日程**：小字任务条按大致时刻从上往下排，时间在前、标题在后，
-底色说明状态 —— 绿 = 已完成（并带删除线），象限色 = 待办。于是"这个月长什么样"
-和"每天有哪些事"在同一屏里，不必再切到某一天去看。
+左上角是"我在看哪一段"（月份 / 第几周 / 年份）与前后翻页，右上角是月 / 周 / 年切换：
 
-格子放不下的部分收进「+N 更多」；点它（或点格子空白处）打开那一天的完整日程，
-点任一条任务打开详情对话框。两处都能直接勾选完成。
+* **月** —— 六周网格，每格摊开那一天的简易日程：小字任务条按大致时刻排，时间在前、
+  标题在后，底色即状态（绿 = 已完成并带删除线，象限色 = 待办）。放不下的收进
+  「+N 更多」。
+* **周** —— 周一至周日七列，每列是那天的时间轴：每条约一张小卡片（时刻 + 标题），
+  列头给出"剩几条 / 完成几条"，今天那一列淡主色底。窄了就用两行排，横排塞不下。
+* **年** —— 十二个月各一张迷你月历，格子深浅 = 当天任务条数（按全年峰值归一，
+  所以月份之间可以互相比）。点月份标题跳回那个月。
 
-条目的锚点与时刻规则来自 :mod:`cs_todo.models.agenda`：做完的事落在它完成的那一刻，
-没做完的落在截止日、配一个按紧急程度分档的大致时刻。视图只负责画，不做判断。
+三种视图点同一样东西：点任务条 → 详情对话框，点空白处 / 「+N 更多」→ 当天的完整日程。
+条目的锚点与时刻规则全部来自 :mod:`cs_todo.models.agenda`，视图只负责画。
 """
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 
 import ui
@@ -23,6 +27,8 @@ from cs_todo.models.agenda import (
     AgendaRow,
     CalendarDay,
     DayCell,
+    DayLoad,
+    YearMonth,
     month_weeks,
 )
 from cs_todo.models.constants import (
@@ -31,6 +37,7 @@ from cs_todo.models.constants import (
     QUADRANT_LABEL,
     QUADRANT_TRAIT,
 )
+from cs_todo.models.enums import CalendarMode
 from cs_todo.models.quadrant import Quadrant
 from cs_todo.models.state import CalendarView, TaskDetail
 from cs_todo.view.badges import badge
@@ -52,14 +59,44 @@ from cs_todo.view.formatting import (
     format_date_label,
     format_month_title,
     format_timestamp,
+    format_week_title,
     format_weekday,
+    format_year_title,
     is_weekend,
 )
+from cs_todo.view.segments import SegmentedChoice
 
-__all__ = ["AgendaChip", "CalendarPage", "DayDialog", "MonthGrid", "TaskDetailDialog"]
+__all__ = [
+    "AgendaChip",
+    "CalendarActions",
+    "CalendarPage",
+    "DayDialog",
+    "MonthGrid",
+    "TaskDetailDialog",
+    "WeekBoard",
+    "YearBoard",
+]
 
 type DayHandler = Callable[[date], None]
 type TaskHandler = Callable[[int], None]
+
+
+@dataclass(frozen=True, slots=True)
+class CalendarActions:
+    """日历页的全部回调：打包传递，页面与子组件的签名不会越堆越长。"""
+
+    shift: Callable[[int], None]
+    """翻页：按月 / 按周 / 按年，由视图模型按当前粒度决定。"""
+
+    set_mode: Callable[[CalendarMode], None]
+    go_today: Callable[[], None]
+    open_day: DayHandler
+    close_day: Callable[[], None]
+    focus_month: DayHandler
+    open_task: TaskHandler
+    close_detail: Callable[[], None]
+    edit: TaskHandler
+    toggle: TaskHandler
 
 #: 一格里一行任务的高度与行距；小字（caption）压得住，也在鼠标下点得中。
 _CHIP_H: int = 18
@@ -209,7 +246,6 @@ def _day_cell(
     on_open_day: DayHandler,
     on_open_task: TaskHandler,
     last_in_row: bool,
-    last_row: bool,
 ) -> ui.Control:
     """月历里的一格：日期 + 当天的任务行（或「+N 更多」）。
 
@@ -247,7 +283,9 @@ def _day_cell(
         ),
         border=ui.Border.only(
             right=None if last_in_row else ui.BorderSide(1, CALENDAR_LINE),
-            bottom=None if last_row else ui.BorderSide(1, CALENDAR_LINE),
+            # 底边一律画：最后一行如果不封口，空行会和下方的图例连成一片，
+            # 看起来像"月历底下多出一块空白"
+            bottom=ui.BorderSide(1, CALENDAR_LINE),
         ),
         padding=ui.Padding.only(left=6, right=6, top=3, bottom=3),
         tooltip=hint,
@@ -308,7 +346,10 @@ def MonthGrid(
         if abs(float(event.height) - measured) >= 1:
             set_measured(float(event.height))
 
-    lines = lines_for(measured / 6) if measured else 2
+    # 行高由量出来的高度决定：六行严格等分。只用 expand 的话，最后一行的内容
+    # 一变（多一条 / 少一条）行高就会自己变，整张月历的底边跟着上下跳。
+    row_height = measured / 6 if measured else None
+    lines = lines_for(row_height) if row_height else 2
     first = calendar.month
     today = date.today()
     weeks = month_weeks(first)
@@ -331,18 +372,338 @@ def MonthGrid(
                     on_open_day=on_open_day,
                     on_open_task=on_open_task,
                     last_in_row=(index == 6),
-                    last_row=(row_index == len(weeks) - 1),
                 )
                 for index, day in enumerate(week)
             ],
         )
-        for row_index, week in enumerate(weeks)
+        for week in weeks
     ]
 
     return ui.Container(
         expand=True,
         on_size_change=handle_size,
         content=ui.Column(spacing=0, expand=True, controls=rows),
+    )
+
+
+# --------------------------------------------------------------------------- 周视图
+@ui.component
+def _week_task(entry: AgendaEntry, *, on_open: TaskHandler) -> ui.Control:
+    """周视图里的一条：时刻一行、标题一行 —— 列窄，横排塞不下，竖着排反而好读。"""
+    hovered, set_hovered = ui.use_state(False)
+
+    task = entry.task
+    accent = _accent(entry)
+    alpha = CALENDAR_CHIP_HOVER_ALPHA if hovered else CALENDAR_CHIP_ALPHA
+
+    return ui.Container(
+        bgcolor=ui.Colors.with_opacity(alpha, accent),
+        border=ui.Border.only(left=ui.BorderSide(3, accent)),
+        border_radius=ui.RADIUS["md"],
+        padding=ui.Padding.symmetric(horizontal=6, vertical=5),
+        tooltip=_entry_tooltip(entry),
+        on_click=lambda _: on_open(entry.task.id or 0),
+        on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
+        content=ui.Column(
+            spacing=1,
+            tight=True,
+            horizontal_alignment=ui.CrossAxisAlignment.STRETCH,
+            controls=[
+                ui.Text(
+                    entry.clock,
+                    size=ui.FONT_SIZE["caption"],
+                    weight=ui.FontWeight.W_600,
+                    color=accent if entry.is_done else TEXT_SECONDARY,
+                    max_lines=1,
+                ),
+                ui.Text(
+                    task.title,
+                    size=ui.FONT_SIZE["small"],
+                    weight=ui.FontWeight.W_500,
+                    color=TEXT_MUTED if entry.is_done else TEXT_PRIMARY,
+                    max_lines=2,
+                    overflow=ui.TextOverflow.ELLIPSIS,
+                    style=ui.TextStyle(
+                        decoration=(
+                            ui.TextDecoration.LINE_THROUGH if entry.is_done else None
+                        )
+                    ),
+                ),
+            ],
+        ),
+    )
+
+
+@ui.component
+def _week_column(
+    cell: DayCell, *, is_today: bool, on_open_day: DayHandler, on_open_task: TaskHandler
+) -> ui.Control:
+    """一周里的一列：日期抬头 + 当天的时间轴（可滚动）。"""
+    header = ui.Column(
+        spacing=2,
+        tight=True,
+        controls=[
+            ui.Row(
+                spacing=0,
+                vertical_alignment=ui.CrossAxisAlignment.CENTER,
+                controls=[
+                    ui.Text(
+                        format_weekday(cell.day),
+                        size=ui.FONT_SIZE["caption"],
+                        weight=ui.FontWeight.W_600 if is_today else ui.FontWeight.W_500,
+                        color=ui.Colors.PRIMARY if is_today else TEXT_SECONDARY,
+                        expand=True,
+                    ),
+                    ui.Container(
+                        width=24,
+                        height=24,
+                        bgcolor=ui.Colors.PRIMARY if is_today else None,
+                        border_radius=ui.RADIUS["full"],
+                        alignment=ui.Alignment.CENTER,
+                        content=ui.Text(
+                            str(cell.day.day),
+                            size=ui.FONT_SIZE["small"],
+                            weight=ui.FontWeight.W_600,
+                            color=ui.Colors.ON_PRIMARY if is_today else TEXT_PRIMARY,
+                        ),
+                    ),
+                ],
+            ),
+            ui.Text(
+                f"{cell.pending} 待办 · {cell.done} 完成" if cell.total else "没有安排",
+                size=ui.FONT_SIZE["caption"],
+                color=TEXT_MUTED,
+                max_lines=1,
+            ),
+        ],
+    )
+
+    body: ui.Control = (
+        ui.Column(
+            expand=True,
+            scroll=ui.ScrollMode.AUTO,
+            spacing=ui.SPACE["1"],
+            controls=[
+                _week_task(entry, key=f"wt-{entry.task.id}", on_open=on_open_task)
+                for entry in cell.entries
+            ],
+        )
+        if cell.entries
+        else ui.Container(expand=True)
+    )
+
+    return ui.Container(
+        expand=True,
+        on_click=lambda _: on_open_day(cell.day),
+        tooltip=f"查看 {cell.day.month}月{cell.day.day}日 的全部任务",
+        content=ui.Column(
+            spacing=ui.SPACE["2"],
+            expand=True,
+            controls=[header, body],
+        ),
+    )
+
+
+@ui.component
+def WeekBoard(*, calendar: CalendarView, actions: CalendarActions) -> ui.Control:
+    """周视图：周一至周日七列，每列是那天的时间轴。"""
+    today = date.today()
+    columns: list[ui.Control] = []
+    for index, cell in enumerate(calendar.week_days):
+        is_today = cell.day == today
+        columns.append(
+            ui.Container(
+                # 只给 expand：七列等分。再叠一个 width，宽度会溢出卡片把最后一列裁掉
+                expand=True,
+                bgcolor=ui.Colors.with_opacity(0.045, ui.Colors.PRIMARY)
+                if is_today
+                else None,
+                border=ui.Border.only(
+                    right=None
+                    if index == len(calendar.week_days) - 1
+                    else ui.BorderSide(1, CALENDAR_LINE)
+                ),
+                padding=ui.Padding.symmetric(
+                    horizontal=ui.SPACE["2"], vertical=ui.SPACE["3"]
+                ),
+                content=_week_column(
+                    cell,
+                    key=f"week-{cell.day.isoformat()}",
+                    is_today=is_today,
+                    on_open_day=actions.open_day,
+                    on_open_task=actions.open_task,
+                ),
+            )
+        )
+
+    return ui.Container(
+        expand=True,
+        content=ui.Row(
+            spacing=0,
+            expand=True,
+            vertical_alignment=ui.CrossAxisAlignment.STRETCH,
+            controls=columns,
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- 年视图
+#: 年视图每行几个月：内容区宽度减去侧栏与内边距后，四列能让每格接近正方形；
+#: 照参考图那样排六列，格子会被压成竖条，深浅反而看不出层次。
+_MONTHS_PER_ROW: int = 4
+
+#: 密度五档（0 = 没有任务）：0 档用极淡的中性底，1–4 档逐级加深主色。
+_HEAT_ALPHA: tuple[float, ...] = (0.045, 0.26, 0.46, 0.68, 0.92)
+
+#: 一格的高度上限：比宽度略小一点，铺出来是"近方形"的格子，和参考图一个气质。
+_HEAT_CELL_H: int = 22
+#: 年视图整体的最大宽度：再宽就把格子留成窄条，深浅读不出层次。
+_YEAR_MAX_WIDTH: int = 900
+
+#: 每块小月历里，抬头（"1月"）占的高度与格子之间的行距。
+_HEAT_LABEL_H: int = 22
+_HEAT_GAP: int = 3
+
+
+def heat_cell_height(available: float) -> int:
+    """年视图里格子该多高：把可用高度按"三行月份 × 六个星期"摊平。
+
+    矮窗口里格子自动收小（最短 10），这样三行月份不用滚动也看得全；
+    高窗口里封顶在 22，格子不会胖成方块。
+
+    Args:
+        available: 年视图可用高度（逻辑像素）。
+    """
+    usable = available - 2 * ui.SPACE["6"] - 3 * _HEAT_LABEL_H
+    per_month = usable / 3
+    height = (per_month - 5 * _HEAT_GAP) / 6
+    return int(max(10, min(_HEAT_CELL_H, height)))
+
+
+def _heat_color(level: int) -> str:
+    """数量档位 → 格子底色。"""
+    alpha = _HEAT_ALPHA[max(0, min(4, level))]
+    if level <= 0:
+        return ui.Colors.with_opacity(alpha, ui.Colors.ON_SURFACE)
+    return ui.Colors.with_opacity(alpha, ui.Colors.PRIMARY)
+
+
+@ui.component
+def _heat_cell(
+    load: DayLoad | None, *, height: int, on_open_day: DayHandler
+) -> ui.Control:
+    """年视图里的一格：当天有几条任务，底色就多深。"""
+    if load is None:
+        return ui.Container(expand=True, height=height)
+    return ui.Container(
+        expand=True,
+        height=height,
+        bgcolor=_heat_color(load.level),
+        border=ui.Border.all(1, ui.Colors.PRIMARY) if load.day == date.today() else None,
+        border_radius=ui.RADIUS["xs"],
+        tooltip=(
+            f"{load.day.month}月{load.day.day}日 · {load.total} 项"
+            if load.total
+            else f"{load.day.month}月{load.day.day}日 · 没有安排"
+        ),
+        on_click=lambda _: on_open_day(load.day),
+    )
+
+
+@ui.component
+def _month_heat(
+    month: YearMonth,
+    *,
+    cell_height: int,
+    on_open_day: DayHandler,
+    on_focus_month: DayHandler,
+) -> ui.Control:
+    """年视图里的一块小月历：月份标题 + 6×7 的密度格。"""
+    header = ui.Container(
+        on_click=lambda _: on_focus_month(month.month),
+        tooltip="跳到这个月",
+        ink=True,
+        border_radius=ui.RADIUS["sm"],
+        content=ui.Row(
+            spacing=ui.SPACE["1"],
+            vertical_alignment=ui.CrossAxisAlignment.CENTER,
+            controls=[
+                ui.Text(
+                    f"{month.month.month}月",
+                    size=ui.FONT_SIZE["small"],
+                    weight=ui.FontWeight.W_600,
+                    color=TEXT_PRIMARY,
+                ),
+                ui.Container(expand=True),
+                ui.Text(
+                    f"{month.total}" if month.total else "",
+                    size=ui.FONT_SIZE["caption"],
+                    color=TEXT_MUTED,
+                ),
+            ],
+        ),
+    )
+
+    grid = ui.Column(
+        spacing=_HEAT_GAP,
+        controls=[
+            ui.Row(
+                spacing=_HEAT_GAP,
+                controls=[
+                    _heat_cell(load, height=cell_height, on_open_day=on_open_day)
+                    for load in week
+                ],
+            )
+            for week in month.weeks
+        ],
+    )
+
+    return ui.Container(
+        expand=True,
+        content=ui.Column(spacing=ui.SPACE["1"], tight=True, controls=[header, grid]),
+    )
+
+
+@ui.component
+def YearBoard(*, calendar: CalendarView, actions: CalendarActions) -> ui.Control:
+    """年视图：十二个月各一张迷你月历，深浅表示当天的任务数量。"""
+    measured, set_measured = ui.use_state((0.0, 0.0))
+
+    def handle_size(event: ui.LayoutSizeChangeEvent) -> None:
+        # 量出来才敢定格子：矮窗口里收小高度，宽窗口里收窄整块 —— 格子始终接近方形
+        size = (float(event.width), float(event.height))
+        if abs(size[0] - measured[0]) >= 1 or abs(size[1] - measured[1]) >= 1:
+            set_measured(size)
+
+    cell_height = heat_cell_height(measured[1]) if measured[1] else _HEAT_CELL_H
+    board_width = min(measured[0], _YEAR_MAX_WIDTH) if measured[0] else None
+    rows = [
+        ui.Row(
+            spacing=ui.SPACE["6"],
+            controls=[
+                _month_heat(
+                    month,
+                    key=f"heat-{month.month.isoformat()}",
+                    cell_height=cell_height,
+                    on_open_day=actions.open_day,
+                    on_focus_month=actions.focus_month,
+                )
+                for month in calendar.months[start : start + _MONTHS_PER_ROW]
+            ],
+        )
+        for start in range(0, len(calendar.months), _MONTHS_PER_ROW)
+    ]
+
+    # 兜底可滚：真到了比最小窗口还矮的尺寸，第三行也不会被裁掉
+    return ui.Container(
+        expand=True,
+        on_size_change=handle_size,
+        alignment=ui.Alignment.CENTER,
+        content=ui.Container(
+            # 宽屏上不跟着无限拉宽：格子保持近方形，年视图才像一张热力图而不是一排行条
+            width=board_width,
+            content=ui.Column(spacing=ui.SPACE["6"], tight=True, controls=rows),
+        ),
     )
 
 
@@ -490,7 +851,7 @@ def DayDialog(
 
     body: ui.Control = ui.Container(
         width=420,
-        height=380,
+        height=380 if not agenda.empty else 190,
         content=ui.Column(
             expand=True,
             scroll=ui.ScrollMode.AUTO,
@@ -667,46 +1028,172 @@ def TaskDetailDialog(
 
 
 # --------------------------------------------------------------------------- 页面
+#: 三种粒度：顺序即"由细到粗"，也照参考图放在右上角。
+_CALENDAR_MODES: tuple[tuple[str, str, ui.IconData | None], ...] = (
+    (CalendarMode.MONTH.value, "月", None),
+    (CalendarMode.WEEK.value, "周", None),
+    (CalendarMode.YEAR.value, "年", None),
+)
+
+
+def _period_title(calendar: CalendarView) -> str:
+    """左上角那句"我在看哪一段"：月份 / 第几周 / 年份。"""
+    if calendar.mode is CalendarMode.WEEK:
+        return format_week_title(calendar.month, calendar.week_index)
+    if calendar.mode is CalendarMode.YEAR:
+        return format_year_title(calendar.year)
+    return format_month_title(calendar.month)
+
+
+def _nav_arrow(icon: str, tooltip: str, on_click: Callable[[], None]) -> ui.Control:
+    """翻页箭头：贴着标题，说明它翻的就是标题里那一段。"""
+    return ui.IconButton(
+        icon=icon,
+        icon_size=ui.ICON_SIZE["lg"],
+        width=28,
+        height=28,
+        padding=0,
+        tooltip=tooltip,
+        icon_color=TEXT_SECONDARY,
+        on_click=lambda _: on_click(),
+    )
+
+
+def _heat_legend() -> ui.Control:
+    """年视图的图例：四枚由浅到深的方格 + 一句"任务量"。"""
+    return ui.Row(
+        spacing=ui.SPACE["1"],
+        tight=True,
+        vertical_alignment=ui.CrossAxisAlignment.CENTER,
+        controls=[
+            ui.Text("任务量", size=ui.FONT_SIZE["caption"], color=TEXT_SECONDARY),
+            *[
+                ui.Container(
+                    width=10,
+                    height=10,
+                    bgcolor=_heat_color(level),
+                    border_radius=ui.RADIUS["xs"],
+                )
+                for level in (0, 1, 2, 3, 4)
+            ],
+        ],
+    )
+
+
+def _today_chip(on_click: Callable[[], None]) -> ui.Control:
+    """「今天」：一枚轻量的胶囊，任何粒度下都回到今天所在的那一段。"""
+    return ui.Container(
+        padding=ui.Padding.symmetric(horizontal=ui.SPACE["3"], vertical=ui.SPACE["1"]),
+        border_radius=ui.RADIUS["full"],
+        bgcolor=ui.accent_soft("primary"),
+        on_click=lambda _: on_click(),
+        tooltip="回到今天",
+        content=ui.Text(
+            "今天",
+            size=ui.FONT_SIZE["caption"],
+            weight=ui.FontWeight.W_600,
+            color=ui.Colors.PRIMARY,
+        ),
+    )
+
+
 @ui.component
 def CalendarPage(
     *,
     calendar: CalendarView,
     detail: TaskDetail | None,
-    on_shift_month: Callable[[int], None],
-    on_go_today: Callable[[], None],
-    on_open_day: DayHandler,
-    on_close_day: Callable[[], None],
-    on_open_task: TaskHandler,
-    on_close_detail: Callable[[], None],
-    on_edit: TaskHandler,
-    on_toggle: TaskHandler,
+    actions: CalendarActions,
 ) -> ui.Control:
-    """日历分区：一整屏月历 + 两个对话框（某一天 / 任务详情）。"""
+    """日历分区：一块日历 + 两个对话框（某一天 / 任务详情）。"""
     ui.use_dialog(
-        DayDialog(calendar, on_close=on_close_day, on_open_task=on_open_task)
+        DayDialog(calendar, on_close=actions.close_day, on_open_task=actions.open_task)
         if calendar.day_open is not None and detail is None
         else None
     )
     ui.use_dialog(
         TaskDetailDialog(
-            detail, on_close=on_close_detail, on_edit=on_edit, on_toggle=on_toggle
+            detail,
+            on_close=actions.close_detail,
+            on_edit=actions.edit,
+            on_toggle=actions.toggle,
         )
         if detail is not None
         else None
     )
 
-    header_meta: list[ui.Control] = [
-        _legend(SUCCESS_FILL, "已完成"),
-        _legend(ui.Colors.PRIMARY, "待办"),
-    ]
+    # 页脚：颜色图例 + 未排期提示。放在卡片底部而不是页头 —— 窄窗口里页头会挤，
+    # 而这一行永远有地方，也不会和"月 / 周 / 年"抢注意力。
+    footer_items: list[ui.Control] = (
+        [_heat_legend()]
+        if calendar.mode is CalendarMode.YEAR
+        else [
+            _legend(SUCCESS_FILL, "已完成"),
+            _legend(ui.Colors.PRIMARY, "待办"),
+        ]
+    )
     if calendar.unscheduled:
-        header_meta.append(
+        footer_items.append(
             ui.Text(
-                f"{calendar.unscheduled} 项未排期",
+                f"{calendar.unscheduled} 项未排期（没有截止日，不在日历上）",
                 size=ui.FONT_SIZE["caption"],
                 color=TEXT_MUTED,
-                tooltip="这些任务没有截止日期，不会出现在日历上",
             )
+        )
+
+    header = ui.Row(
+        spacing=ui.SPACE["2"],
+        vertical_alignment=ui.CrossAxisAlignment.CENTER,
+        controls=[
+            ui.Text(
+                _period_title(calendar),
+                size=ui.FONT_SIZE["headline"],
+                weight=ui.FontWeight.W_700,
+                color=TEXT_PRIMARY,
+            ),
+            _nav_arrow(ui.Icons.CHEVRON_LEFT, "上一页", lambda: actions.shift(-1)),
+            _nav_arrow(ui.Icons.CHEVRON_RIGHT, "下一页", lambda: actions.shift(1)),
+            ui.Container(expand=True),
+            SegmentedChoice(
+                _CALENDAR_MODES,
+                selected=calendar.mode.value,
+                on_change=lambda value: actions.set_mode(CalendarMode(value)),
+            ),
+            _today_chip(actions.go_today),
+        ],
+    )
+
+    if calendar.mode is CalendarMode.WEEK:
+        body: ui.Control = WeekBoard(calendar=calendar, actions=actions)
+    elif calendar.mode is CalendarMode.YEAR:
+        body = YearBoard(calendar=calendar, actions=actions)
+    else:
+        body = ui.Column(
+            spacing=0,
+            expand=True,
+            controls=[
+                ui.Row(
+                    spacing=0,
+                    controls=[
+                        ui.Container(
+                            expand=True,
+                            alignment=ui.Alignment.CENTER_LEFT,
+                            padding=ui.Padding.only(left=6, bottom=4),
+                            content=ui.Text(
+                                label,
+                                size=ui.FONT_SIZE["caption"],
+                                color=TEXT_SECONDARY,
+                                weight=ui.FontWeight.W_500,
+                            ),
+                        )
+                        for label in WEEKDAY_LABELS
+                    ],
+                ),
+                MonthGrid(
+                    calendar=calendar,
+                    on_open_day=actions.open_day,
+                    on_open_task=actions.open_task,
+                ),
+            ],
         )
 
     return ui.Container(
@@ -719,105 +1206,17 @@ def CalendarPage(
             spacing=ui.SPACE["3"],
             expand=True,
             controls=[
-                ui.Row(
-                    spacing=ui.SPACE["3"],
-                    vertical_alignment=ui.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ui.Column(
-                            spacing=0,
-                            tight=True,
-                            controls=[
-                                ui.Text(
-                                    "日历",
-                                    size=ui.FONT_SIZE["headline"],
-                                    weight=ui.FontWeight.W_700,
-                                    color=TEXT_PRIMARY,
-                                ),
-                                ui.Text(
-                                    "做完的事记在它完成的那一天，待办记在它的截止日",
-                                    size=ui.FONT_SIZE["caption"],
-                                    color=TEXT_SECONDARY,
-                                ),
-                            ],
-                        ),
-                        ui.Container(expand=True),
-                        *header_meta,
-                        ui.Container(
-                            padding=ui.Padding.symmetric(
-                                horizontal=ui.SPACE["3"], vertical=ui.SPACE["1"]
-                            ),
-                            border_radius=ui.RADIUS["full"],
-                            bgcolor=ui.accent_soft("primary"),
-                            on_click=lambda _: on_go_today(),
-                            tooltip="回到本月",
-                            content=ui.Text(
-                                "今天",
-                                size=ui.FONT_SIZE["caption"],
-                                weight=ui.FontWeight.W_600,
-                                color=ui.Colors.PRIMARY,
-                            ),
-                        ),
-                    ],
-                ),
+                header,
                 _card(
                     content=ui.Column(
-                        spacing=ui.SPACE["1"],
+                        spacing=ui.SPACE["2"],
                         expand=True,
                         controls=[
+                            body,
                             ui.Row(
-                                spacing=ui.SPACE["1"],
+                                spacing=ui.SPACE["3"],
                                 vertical_alignment=ui.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    ui.Text(
-                                        format_month_title(calendar.month),
-                                        size=ui.FONT_SIZE["title"],
-                                        weight=ui.FontWeight.W_600,
-                                        color=TEXT_PRIMARY,
-                                        expand=True,
-                                    ),
-                                    ui.IconButton(
-                                        icon=ui.Icons.CHEVRON_LEFT,
-                                        icon_size=ui.ICON_SIZE["lg"],
-                                        width=28,
-                                        height=28,
-                                        padding=0,
-                                        tooltip="上个月",
-                                        icon_color=TEXT_SECONDARY,
-                                        on_click=lambda _: on_shift_month(-1),
-                                    ),
-                                    ui.IconButton(
-                                        icon=ui.Icons.CHEVRON_RIGHT,
-                                        icon_size=ui.ICON_SIZE["lg"],
-                                        width=28,
-                                        height=28,
-                                        padding=0,
-                                        tooltip="下个月",
-                                        icon_color=TEXT_SECONDARY,
-                                        on_click=lambda _: on_shift_month(1),
-                                    ),
-                                ],
-                            ),
-                            ui.Row(
-                                spacing=0,
-                                controls=[
-                                    ui.Container(
-                                        expand=True,
-                                        alignment=ui.Alignment.CENTER_LEFT,
-                                        padding=ui.Padding.only(left=6, bottom=4),
-                                        content=ui.Text(
-                                            label,
-                                            size=ui.FONT_SIZE["caption"],
-                                            color=TEXT_SECONDARY,
-                                            weight=ui.FontWeight.W_500,
-                                        ),
-                                    )
-                                    for label in WEEKDAY_LABELS
-                                ],
-                            ),
-                            MonthGrid(
-                                calendar=calendar,
-                                on_open_day=on_open_day,
-                                on_open_task=on_open_task,
+                                controls=footer_items,
                             ),
                         ],
                     )

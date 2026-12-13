@@ -37,18 +37,27 @@ structure where the UI never touches the database and the business rules never t
   parent finishes its open subtasks too; deleting a parent takes its subtasks with it (the confirm
   dialog says how many first). A subtask cannot host subtasks — two levels read fine, deeper ones
   stop being legible in a single card.
-- **The calendar: a month's shape and each day's work on one screen** — the whole content area is
-  one month grid, Monday first, always six weeks. Every cell lays that day out as a rough agenda:
-  small task chips in time order, **time first, title after, background for state** (green for done
-  with a strikethrough, the quadrant colour for open). What does not fit collapses into «+N 更多».
+- **The calendar: month, week or year** — the top left says which stretch you are looking at and
+  flips it; the top right switches granularity. All three share one anchor, so flipping a month and
+  then switching to weeks never throws you back to today.
+  **Month**: the whole content area is one month grid, Monday first, always six weeks. Every cell
+  lays that day out as a rough agenda — small chips in time order, **time first, title after,
+  background for state** (green for done with a strikethrough, the quadrant colour for open); what
+  does not fit collapses into «+N 更多».
+  **Week**: the title reads «2026年12月的第2周» (a week spanning two months belongs to the month of
+  its Thursday), seven columns Monday to Sunday, each a day's timeline — one small card per entry
+  (time + title), a header line counting what is left and what is done, and today's column tinted.
+  **Year**: twelve mini months whose cells darken with the number of tasks that day (normalised
+  against the year's peak, so months compare fairly); click a month label to jump there.
   Entries are placed by their anchor: **finished work sits at the moment it was finished**, **open
   work sits on its due date** with a rough hour by urgency (do-now 09:00, delegate 10:30, schedule
   14:00, later 16:00), drifting 30 minutes apart inside a slot — the position is “roughly when”, not
   a schedule. Click any chip for the **detail dialog** (quadrant, category, due, created and
   finished times, parent and subtask progress, labels, notes) and tick it complete or jump to edit;
   click «+N 更多» or the empty part of a cell for that day's full hour-by-hour agenda. How many
-  chips a cell holds comes from the cell's measured height, so shrinking the window never clips a
-  task. Tasks with neither a due date nor a finish belong to no day; the header says how many.
+  chips a cell holds — and how tall a year cell is — comes from the measured size, so shrinking the
+  window never clips a task. Tasks with neither a due date nor a finish belong to no day; the header
+  says how many.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
   category to work. Coming from a parent, the form opens with a read-only «父任务» row on top.

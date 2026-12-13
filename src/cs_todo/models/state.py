@@ -18,8 +18,14 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import TypedDict
 
-from cs_todo.models.agenda import CalendarDay, DayCell
-from cs_todo.models.enums import Category, Section, TaskStatus, ViewMode
+from cs_todo.models.agenda import CalendarDay, DayCell, YearMonth
+from cs_todo.models.enums import (
+    CalendarMode,
+    Category,
+    Section,
+    TaskStatus,
+    ViewMode,
+)
 from cs_todo.models.quadrant import Level, Quadrant
 from cs_todo.models.task import Task
 
@@ -65,7 +71,10 @@ class AppState:
     delete_id: int | None = None
     #: 日历：正在看的月份（当月 1 号）与正在看的那一天。分开存是因为翻月不必选日，
     #: 翻过去只是"看看那个月有什么"，选日才换右侧的时间轴。
-    calendar_month: date = field(default_factory=lambda: date.today().replace(day=1))
+    #: 日历的锚点日：月视图看它所在的月、周视图看它所在的周、年视图看它所在的年。
+    #: 三种粒度共用一个锚点，切换粒度时不会"跳回今天"。
+    calendar_anchor: date = field(default_factory=date.today)
+    calendar_mode: CalendarMode = CalendarMode.MONTH
     #: 正在看的那一天（点格子里的「+N 更多」或格子空白处打开）；``None`` = 没开
     calendar_open: date | None = None
     detail_id: int | None = None
@@ -116,11 +125,29 @@ class CalendarView:
     与清单的筛选毫不相干，分开之后刷新时也只重算这一小块。
     """
 
+    mode: CalendarMode
+    """当前粒度：月 / 周 / 年。"""
+
     month: date
-    """当月 1 号；月历网格从它推出。"""
+    """月视图与周视图所属的月（1 号）；翻页的标题也用它。"""
+
+    week_start: date
+    """周视图的周一。"""
+
+    week_index: int
+    """周视图：这一周是所属月份的第几周（从 1 起）。"""
+
+    year: int
+    """年视图：看的年份。"""
 
     days: tuple[DayCell, ...]
-    """当月有内容的每一天（只含有内容的，空的日期格不占一份数据）。"""
+    """月视图：当月有内容的每一天（空的日期格不占一份数据）。"""
+
+    week_days: tuple[DayCell, ...]
+    """周视图：周一到周日七格（没有内容的日子也在，保持七列对齐）。"""
+
+    months: tuple[YearMonth, ...]
+    """年视图：十二个月的任务密度。"""
 
     day_open: date | None
     """正在用对话框查看的那一天。"""

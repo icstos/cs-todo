@@ -11,6 +11,8 @@ _WEEKDAYS: tuple[str, ...] = ("一", "二", "三", "四", "五", "六", "日")
 
 __all__ = [
     "format_date_label",
+    "format_year_title",
+    "format_week_title",
     "format_day_title",
     "format_due",
     "format_month_title",
@@ -30,6 +32,16 @@ def format_today() -> str:
 def format_month_title(first: date) -> str:
     """月历卡片的标题：``2026年12月``。"""
     return f"{first.year}年{first.month}月"
+
+
+def format_year_title(year: int) -> str:
+    """年视图的标题：``2026年``。"""
+    return f"{year}年"
+
+
+def format_week_title(first: date, index: int) -> str:
+    """周视图的标题：``2026年12月的第2周`` —— 先说月份，再说第几周。"""
+    return f"{first.year}年{first.month}月的第{index}周"
 
 
 def format_day_title(day: date) -> str:

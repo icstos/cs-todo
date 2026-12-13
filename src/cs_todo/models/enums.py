@@ -10,7 +10,15 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-__all__ = ["Category", "FilterStatus", "Section", "TaskStatus", "ToastTone", "ViewMode"]
+__all__ = [
+    "CalendarMode",
+    "Category",
+    "FilterStatus",
+    "Section",
+    "TaskStatus",
+    "ToastTone",
+    "ViewMode",
+]
 
 
 class Section(StrEnum):
@@ -30,6 +38,18 @@ class ViewMode(StrEnum):
 
     LIST = "list"
     QUADRANT = "quadrant"
+
+
+class CalendarMode(StrEnum):
+    """日历的三种粒度：一个月、一周、一年。
+
+    三者共用同一个锚点日：翻页只挪锚点，切换粒度不丢上下文 —— 正在看 12 月就切到
+    "12 月的那一周"，而不是回到今天。
+    """
+
+    MONTH = "month"
+    WEEK = "week"
+    YEAR = "year"
 
 
 class Category(StrEnum):

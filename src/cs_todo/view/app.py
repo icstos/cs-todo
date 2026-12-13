@@ -27,7 +27,7 @@ from cs_todo.view.design import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
-from cs_todo.view.calendar import CalendarPage
+from cs_todo.view.calendar import CalendarActions, CalendarPage
 from cs_todo.view.filter_bar import FilterBar
 from cs_todo.view.formatting import format_today
 from cs_todo.view.hooks import use_notices, use_shortcuts, use_vm
@@ -444,14 +444,18 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         content = CalendarPage(
             calendar=state.calendar,
             detail=state.detail,
-            on_shift_month=vm.shift_month,
-            on_go_today=vm.go_today,
-            on_open_day=vm.open_day,
-            on_close_day=vm.close_day,
-            on_open_task=vm.open_detail,
-            on_close_detail=vm.close_detail,
-            on_edit=vm.open_edit,
-            on_toggle=vm.toggle_task,
+            actions=CalendarActions(
+                shift=vm.shift_period,
+                set_mode=vm.set_calendar_mode,
+                go_today=vm.go_today,
+                open_day=vm.open_day,
+                close_day=vm.close_day,
+                focus_month=vm.focus_month,
+                open_task=vm.open_detail,
+                close_detail=vm.close_detail,
+                edit=vm.open_edit,
+                toggle=vm.toggle_task,
+            ),
         )
     else:
         content = background_placeholder()

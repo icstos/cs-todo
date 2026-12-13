@@ -33,16 +33,22 @@ __all__ = [
     "AgendaRow",
     "CalendarDay",
     "DayCell",
+    "DayLoad",
     "EntryKind",
     "WEEKDAY_LABELS",
     "approximate_at",
     "day_view",
     "entries_on",
     "entry_of",
-    "month_marks",
+    "month_of_week",
     "month_weeks",
     "shift_month",
     "unscheduled_count",
+    "YearMonth",
+    "week_days",
+    "week_index",
+    "week_start",
+    "year_months",
 ]
 
 #: 周一开头的星期缩写：桌面日历的通行排法，也和 ``format_today`` 的"周X"一致。
@@ -327,25 +333,37 @@ def _same_month(day: date, first: date) -> bool:
     return (day.year, day.month) == (first.year, first.month)
 
 
+def _cells(tasks: Sequence[Task]) -> dict[date, list[AgendaEntry]]:
+    """一次遍历：把每条任务按锚点日归堆。
+
+    月、周、年三种视图都从这里取数据 —— 一个月的形状、一周的日程、一年的热力，
+    回答的都是同一件事："这一天有几条、分别是什么"。
+    """
+    buckets: dict[date, list[AgendaEntry]] = {}
+    for task in tasks:
+        entry = entry_of(task)
+        if entry is not None:
+            buckets.setdefault(entry.day, []).append(entry)
+    return buckets
+
+
+def _cell(day: date, entries: Sequence[AgendaEntry]) -> DayCell:
+    """把一天的条目错开、排序后装进格子。"""
+    return DayCell(day, tuple(sorted(_spread(entries), key=_order)))
+
+
 def month_days(tasks: Sequence[Task], first: date) -> tuple[DayCell, ...]:
     """当月的每一天：只返回**有内容**的那几天，顺序按日期。
-
-    一次遍历把所有条目按天归位，再逐天排序与错开 —— 一个月几十条任务也只扫一遍。
 
     Args:
         tasks: 全部任务。
         first: 当月 1 号。
     """
-    buckets: dict[date, list[AgendaEntry]] = {}
-    for task in tasks:
-        entry = entry_of(task)
-        if entry is None or not _same_month(entry.day, first):
-            continue
-        buckets.setdefault(entry.day, []).append(entry)
-
+    buckets = _cells(tasks)
     return tuple(
-        DayCell(day, tuple(sorted(_spread(buckets[day]), key=_order)))
+        _cell(day, buckets[day])
         for day in sorted(buckets)
+        if _same_month(day, first)
     )
 
 
@@ -360,6 +378,116 @@ def month_weeks(first: date) -> tuple[tuple[date, ...], ...]:
         tuple(start + timedelta(days=week * 7 + offset) for offset in range(7))
         for week in range(6)
     )
+
+
+def week_start(day: date) -> date:
+    """``day`` 所在那一周的周一。"""
+    return day - timedelta(days=day.weekday())
+
+
+def month_of_week(monday: date) -> date:
+    """这一周算哪个月：取周四所在的月（ISO 的同一套规则）。
+
+    跨月的那一周只归属一个月，标题才说得清 —— "12月第1周"（11月30日–12月6日）
+    而不是两边都算一遍。
+    """
+    return (monday + timedelta(days=3)).replace(day=1)
+
+
+def week_index(monday: date) -> int:
+    """这一周是它所属月份的第几周，从 1 起。"""
+    return (monday - week_start(month_of_week(monday))).days // 7 + 1
+
+
+def week_days(tasks: Sequence[Task], monday: date) -> tuple[DayCell, ...]:
+    """周视图的七列：周一 → 周日，没有内容的日子也给一个空格子。
+
+    Args:
+        tasks: 全部任务。
+        monday: 这一周的周一。
+    """
+    buckets = _cells(tasks)
+    return tuple(
+        _cell(monday + timedelta(days=offset), buckets.get(monday + timedelta(days=offset), ()))
+        for offset in range(7)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class DayLoad:
+    """年视图里的一格：这一天有几条任务，以及它该画多深。
+
+    ``level`` 由当年的峰值归一而来（0–4 档）：同一个屏幕里，深浅可以互相比较，
+    而不是每个月各自归一 —— 那样 2 月和 12 月的同样深浅会表示完全不同的强度。
+    """
+
+    day: date
+    total: int
+    level: int
+
+    @property
+    def empty(self) -> bool:
+        """这一天没有任务。"""
+        return self.total == 0
+
+
+@dataclass(frozen=True, slots=True)
+class YearMonth:
+    """年视图里的一块小月历：6 行 × 7 列，格子在月外时为 ``None``。"""
+
+    month: date
+    weeks: tuple[tuple[DayLoad | None, ...], ...]
+    total: int
+
+
+def _load_level(total: int, peak: int) -> int:
+    """数量 → 深浅档位：0 条最浅，峰值最深，其余按比例落进 1–4 档。"""
+    if total <= 0:
+        return 0
+    if peak <= 1:
+        return 4
+    return 1 + min(3, int(3 * (total - 1) / (peak - 1)))
+
+
+def year_months(tasks: Sequence[Task], year: int) -> tuple[YearMonth, ...]:
+    """年视图的十二个月：每月一张 6×7 的"任务密度"小格。
+
+    Args:
+        tasks: 全部任务。
+        year: 要看的那一年。
+    """
+    counts: dict[date, int] = {}
+    for task in tasks:
+        entry = entry_of(task)
+        if entry is not None and entry.day.year == year:
+            counts[entry.day] = counts.get(entry.day, 0) + 1
+
+    peak = max(counts.values(), default=0)
+    months: list[YearMonth] = []
+    for month in range(1, 13):
+        first = date(year, month, 1)
+        weeks = tuple(
+            tuple(
+                DayLoad(day, counts.get(day, 0), _load_level(counts.get(day, 0), peak))
+                if day.year == year and day.month == month
+                else None
+                for day in week
+            )
+            for week in month_weeks(first)
+        )
+        months.append(
+            YearMonth(
+                month=first,
+                weeks=weeks,
+                total=sum(
+                    load.total
+                    for week in weeks
+                    for load in week
+                    if load is not None
+                ),
+            )
+        )
+    return tuple(months)
 
 
 def shift_month(first: date, delta: int) -> date:

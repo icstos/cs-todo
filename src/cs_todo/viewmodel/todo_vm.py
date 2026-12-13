@@ -10,10 +10,26 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from cs_todo.models.agenda import day_view, month_days, shift_month, unscheduled_count
-from cs_todo.models.enums import Section, TaskStatus, ToastTone, ViewMode
+from cs_todo.models.agenda import (
+    day_view,
+    month_days,
+    month_of_week,
+    shift_month,
+    unscheduled_count,
+    week_days,
+    week_index,
+    week_start,
+    year_months,
+)
+from cs_todo.models.enums import (
+    CalendarMode,
+    Section,
+    TaskStatus,
+    ToastTone,
+    ViewMode,
+)
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.events import Shortcut
 from cs_todo.models.hierarchy import (
@@ -40,6 +56,13 @@ from cs_todo.service.ports import TaskService
 from cs_todo.viewmodel.base import ViewModel
 
 __all__ = ["TodoViewModelImpl", "build_rows", "group_quadrants"]
+
+
+def _days_in_month(year: int, month: int) -> int:
+    """某年某月有几天：只给"换年时别落到 2 月 30"这一件事用。"""
+    if month == 12:
+        return 31
+    return (date(year, month + 1, 1) - date(year, month, 1)).days
 
 
 def build_rows(
@@ -156,10 +179,27 @@ class TodoViewModelImpl(ViewModel[AppState]):
             )
             if editing is not None and editing.parent_id is not None:
                 seed_parent = self._find(editing.parent_id)
+            anchor = state.calendar_anchor
+            mode = state.calendar_mode
+            month_first = anchor.replace(day=1)
+            monday = week_start(anchor)
             self._view_cache = ViewState(
                 calendar=CalendarView(
-                    month=state.calendar_month,
-                    days=month_days(all_tasks, state.calendar_month),
+                    mode=mode,
+                    month=month_of_week(monday) if mode is CalendarMode.WEEK else month_first,
+                    week_start=monday,
+                    week_index=week_index(monday),
+                    year=anchor.year,
+                    # 只算当前粒度要用的那一份：翻月不必算年视图的 504 个格子
+                    days=month_days(all_tasks, month_first)
+                    if mode is CalendarMode.MONTH
+                    else (),
+                    week_days=week_days(all_tasks, monday)
+                    if mode is CalendarMode.WEEK
+                    else (),
+                    months=year_months(all_tasks, anchor.year)
+                    if mode is CalendarMode.YEAR
+                    else (),
                     day_open=state.calendar_open,
                     day_agenda=(
                         day_view(all_tasks, state.calendar_open)
@@ -239,10 +279,10 @@ class TodoViewModelImpl(ViewModel[AppState]):
         if section == self._state.section:
             return
         if section is Section.CALENDAR:
-            # 隔天再打开，日历该停在当月，而不是上次随手翻到的那一页
+            # 隔天再打开，日历该停在今天，而不是上次随手翻到的那一页
             self._set(
                 section=section,
-                calendar_month=date.today().replace(day=1),
+                calendar_anchor=date.today(),
                 calendar_open=None,
             )
         else:
@@ -256,20 +296,52 @@ class TodoViewModelImpl(ViewModel[AppState]):
             self._flush()
 
     # ------------------------------------------------------------------ 日历
-    def shift_month(self, delta: int) -> None:
-        """翻月：网格换成别的月份，对话框与详情一律收起。"""
-        first = shift_month(self._state.calendar_month, delta)
-        if first == self._state.calendar_month:
+    def shift_period(self, delta: int) -> None:
+        """翻页：按月 / 按周 / 按年，跟着当前粒度走。
+
+        翻页只挪锚点，别的什么都不动 —— 于是三种粒度共用一个"我正在看哪一段"，
+        切来切去不会迷路。
+        """
+        anchor = self._state.calendar_anchor
+        mode = self._state.calendar_mode
+        if mode is CalendarMode.WEEK:
+            moved = anchor + timedelta(days=7 * delta)
+        elif mode is CalendarMode.YEAR:
+            # 2 月 29 日只在闰年存在：换年时退到 2 月 28
+            year = anchor.year + delta
+            moved = anchor.replace(
+                year=year, day=min(anchor.day, _days_in_month(year, anchor.month))
+            )
+        else:
+            moved = shift_month(anchor.replace(day=1), delta)
+        if moved == anchor:
             return
-        self._set(calendar_month=first, calendar_open=None, detail_id=None)
+        self._set(calendar_anchor=moved, calendar_open=None, detail_id=None)
+        self._flush()
+
+    def set_calendar_mode(self, mode: CalendarMode) -> None:
+        """切换粒度（月 / 周 / 年）：锚点不动。"""
+        if mode is self._state.calendar_mode:
+            return
+        self._set(calendar_mode=mode, calendar_open=None, detail_id=None)
+        self._flush()
+
+    def focus_month(self, first: date) -> None:
+        """跳到某个月（年视图里点月份标题）：锚点落到那月 1 号，粒度切回月。"""
+        self._set(
+            calendar_anchor=first.replace(day=1),
+            calendar_mode=CalendarMode.MONTH,
+            calendar_open=None,
+            detail_id=None,
+        )
         self._flush()
 
     def go_today(self) -> None:
-        """回到今天所在的月份。"""
-        first = date.today().replace(day=1)
-        if first == self._state.calendar_month:
+        """回到今天所在的月 / 周 / 年。"""
+        today = date.today()
+        if today == self._state.calendar_anchor:
             return
-        self._set(calendar_month=first, calendar_open=None, detail_id=None)
+        self._set(calendar_anchor=today, calendar_open=None, detail_id=None)
         self._flush()
 
     def open_day(self, day: date) -> None:
