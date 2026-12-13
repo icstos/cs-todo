@@ -3,19 +3,23 @@
 颜色只有两个来源：
 
 1. **M3 角色名**（``ui.Colors.*``）—— 交给 Flutter 在绘制时解析，切主题零成本；
-2. **cs-ui 语义三档**（``semantic_text`` / ``semantic`` / ``on_semantic``）——
-   文字取 text 档、实底取 fill 档、实底上的字取 on 档，避免同一个绿出现五种色值。
+2. **cs-ui 语义三档**（``semantic_text`` / ``semantic`` / ``on_semantic``）—— 文字取 text 档、实底取 fill 档、实底上的字取 on 档，避免同一个绿出现五种色值。
 
 间距 / 圆角 / 字号不在这里定义 —— 组件直接读 ``ui.SPACE`` / ``ui.RADIUS`` /
 ``ui.FONT_SIZE``，少一层转发就少一处漂移。中文文案来自 :mod:`models.constants`，
 这里只负责把它们配上颜色与图标。
+
+四象限的四色顺带承担了"轻重"的语义：红（马上）、蓝（要安排）、橙（可转交）、
+灰（不必挂心）。蓝用主题主色而不是黄，是因为"重要不紧急"是长期价值所在，
+不该被画成警告色。
 """
 from __future__ import annotations
 
 import ui
 
-from cs_todo.models.constants import CATEGORY_LABEL, PRIORITY_SHORT, STATUS_LABEL
-from cs_todo.models.enums import Category, Priority
+from cs_todo.models.constants import CATEGORY_LABEL
+from cs_todo.models.enums import Category
+from cs_todo.models.quadrant import Quadrant
 
 __all__ = [
     "BORDER_SUBTLE",
@@ -24,16 +28,16 @@ __all__ = [
     "CATEGORY_ICON",
     "DUE_COLOR",
     "DUE_ICON",
+    "QUADRANT_COLOR",
+    "QUADRANT_FILL",
+    "QUADRANT_ICON",
+    "QUADRANT_ON",
+    "QUADRANT_TRACK",
     "SIDEBAR_HEADER_PADDING",
     "SIDEBAR_ROW_PADDING",
     "SIDEBAR_SELECTED_BAR",
     "SIDEBAR_TITLE_SIZE",
     "SIDEBAR_WIDTH",
-    "PRIORITY_COLOR",
-    "PRIORITY_FILL",
-    "PRIORITY_ON",
-    "PRIORITY_SHORT",
-    "STATUS_LABEL",
     "SUCCESS_TEXT",
     "TEXT_MUTED",
     "TEXT_PRIMARY",
@@ -70,21 +74,32 @@ BORDER_SUBTLE: str = ui.Colors.OUTLINE_VARIANT
 #: M3 角色没有 success，完成态走 cs-ui 的语义文字档（对比度已解算）。
 SUCCESS_TEXT: str = ui.semantic_text("success")
 
-#: 优先级：text 档用于圆点与胶囊文字，fill / on 档用于实底（专注模式）。
-PRIORITY_COLOR: dict[str, str] = {
-    Priority.HIGH.value: ui.semantic_text("danger"),
-    Priority.MEDIUM.value: ui.semantic_text("warning"),
-    Priority.LOW.value: ui.semantic_text("success"),
+#: 四象限：text 档给文字与图标、fill/on 档给实底（专注模式胶囊）。
+QUADRANT_COLOR: dict[str, str] = {
+    Quadrant.DO_NOW.value: ui.semantic_text("danger"),
+    Quadrant.SCHEDULE.value: ui.Colors.PRIMARY,
+    Quadrant.DELEGATE.value: ui.semantic_text("warning"),
+    Quadrant.LATER.value: TEXT_SECONDARY,
 }
-PRIORITY_FILL: dict[str, str] = {
-    Priority.HIGH.value: ui.semantic("danger"),
-    Priority.MEDIUM.value: ui.semantic("warning"),
-    Priority.LOW.value: ui.semantic("success"),
+QUADRANT_FILL: dict[str, str] = {
+    Quadrant.DO_NOW.value: ui.semantic("danger"),
+    Quadrant.SCHEDULE.value: ui.Colors.PRIMARY,
+    Quadrant.DELEGATE.value: ui.semantic("warning"),
+    Quadrant.LATER.value: ui.Colors.OUTLINE,
 }
-PRIORITY_ON: dict[str, str] = {
-    Priority.HIGH.value: ui.on_semantic("danger"),
-    Priority.MEDIUM.value: ui.on_semantic("warning"),
-    Priority.LOW.value: ui.on_semantic("success"),
+QUADRANT_ON: dict[str, str] = {
+    Quadrant.DO_NOW.value: ui.on_semantic("danger"),
+    Quadrant.SCHEDULE.value: ui.Colors.ON_PRIMARY,
+    Quadrant.DELEGATE.value: ui.on_semantic("warning"),
+    Quadrant.LATER.value: ui.Colors.SURFACE,
+}
+#: 四象限小图章里未选中格的描边色：比正文描边重一点，7px 的小方块才看得见。
+QUADRANT_TRACK: str = ui.Colors.with_opacity(0.55, ui.Colors.ON_SURFACE_VARIANT)
+QUADRANT_ICON: dict[str, str] = {
+    Quadrant.DO_NOW.value: ui.Icons.FLASH_ON,
+    Quadrant.SCHEDULE.value: ui.Icons.EVENT_AVAILABLE,
+    Quadrant.DELEGATE.value: ui.Icons.PEOPLE_ALT_OUTLINED,
+    Quadrant.LATER.value: ui.Icons.SNOOZE,
 }
 
 #: 分类：用主题角色而不是手抄色值，明暗主题下保持同一族性格。

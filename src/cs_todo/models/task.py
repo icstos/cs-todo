@@ -3,6 +3,10 @@
 ``Task`` 仍由 SQLModel 直接映射 SQLite；字段、索引、长度限制与迁移前保持一致。
 时间字段带时区 —— SQLAlchemy 2 会拒绝 naive 的 ``datetime.utcnow()``。
 
+轻重判断由两个正交维度组成（``importance`` / ``urgency``，取值见
+:class:`~cs_todo.models.quadrant.Level`）；象限不落库，由 :attr:`Task.quadrant`
+现算，避免"象限和字段对不上"的脏数据。
+
 截止日是**纯日期**（``date``，不带时分秒）：待办的"什么时候到期"按用户本地的
 日历日算，存成时间戳反而会在跨时区时错开一天。
 """
@@ -13,7 +17,8 @@ from typing import Optional
 
 from sqlmodel import Field, SQLModel
 
-from cs_todo.models.enums import Category, Priority, TaskStatus
+from cs_todo.models.enums import Category, TaskStatus
+from cs_todo.models.quadrant import Level, Quadrant, quadrant_of
 
 __all__ = ["Task"]
 
@@ -30,7 +35,8 @@ class Task(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     title: str = Field(index=True, max_length=200)
-    priority: str = Field(default=Priority.MEDIUM.value, index=True)
+    importance: str = Field(default=Level.HIGH.value, index=True)
+    urgency: str = Field(default=Level.LOW.value, index=True)
     category: str = Field(default=Category.WORK.value, index=True)
     status: str = Field(default=TaskStatus.PENDING.value, index=True)
     labels: str = Field(default="", max_length=1000, index=True)
@@ -39,3 +45,8 @@ class Task(SQLModel, table=True):
     due_date: Optional[date] = Field(default=None)  # 截止日；None = 不限期
     created_at: datetime = Field(default_factory=_utc_now, index=True)
     updated_at: datetime = Field(default_factory=_utc_now)
+
+    @property
+    def quadrant(self) -> Quadrant:
+        """所属象限（派生值，不占列）。筛选、分组、徽标都读它。"""
+        return quadrant_of(self.importance, self.urgency)

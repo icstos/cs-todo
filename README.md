@@ -4,8 +4,9 @@
 [![CS UI](https://img.shields.io/badge/UI-cs--ui-blue)](https://github.com/icstos/cs-ui)
 [![SQLite](https://img.shields.io/badge/Storage-SQLite-lightgrey)](https://sqlite.org)
 
-A quiet little desktop todo app: one list of today's tasks, drag it into the order you want,
-tick things off, and everything stays in a local SQLite file.
+A quiet little desktop todo app: today's tasks as one list you can drag into shape, or as a 2×2
+urgency-importance board that tells you what to do first. Tick things off, and everything stays in a
+local SQLite file.
 
 Written in Python on top of [cs-ui](https://github.com/icstos/cs-ui), with a five-layer MVVM
 structure where the UI never touches the database and the business rules never touch a widget.
@@ -16,10 +17,17 @@ structure where the UI never touches the database and the business rules never t
 
 - **Today's tasks, plus a placeholder** — a left sub-menu switches between «今日任务» and
   «后台任务»; the latter is deliberately an empty page for now.
-- **Priority, category, labels, notes** — high / medium / low, work / study / life, comma-separated
-  labels, and a free-text note shown as the second line of each row.
+- **Importance × urgency, not a single priority** — two dimensions of two steps each (important or
+  not, urgent or not) cross into the Eisenhower quadrants, and each quadrant is named after what you
+  should do: **立即做** (do now), **计划做** (schedule), **委托做** (delegate), **稍后做** (later).
+  The quadrant is derived from the two fields rather than stored, so it can never contradict them.
+  Category, labels and notes live on the same row.
+- **List ⇄ quadrant, one click apart** — the switch sits right of the search box, and both views
+  share one filtered set: the list is for working down a plan, the board is for seeing what must
+  move now. Every quadrant card has its own «+», and a task created there lands in that card.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
-  hint); priority defaults to medium, category to work.
+  hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
+  category to work.
 - **A due date, and when it was created** — pick a due date from the calendar in the dialog. The row
   then reads «逾期 2 天» / «今天截止» / «明天截止» or just the date, in the tone that fits; completed
   tasks stop shouting and simply show the date. Creation time is written automatically and shown
@@ -27,10 +35,10 @@ structure where the UI never touches the database and the business rules never t
 - **Tick to finish** — completed rows go grey with a strikethrough, and the ring in the header shows
   both the percentage and the absolute `done/total`.
 - **Drag to reorder** — the order you leave behind is the order that is saved.
-- **Search that matches what you see** — title, note, labels, and the very category / priority words
-  printed on the row, so nothing is visible yet unsearchable.
-- **Filters and Focus mode** — filter by category and status; Focus mode narrows the list to
-  unfinished high-priority work and locks the filter controls while it is on.
+- **Search that matches what you see** — title, note, labels, and the very category, importance,
+  urgency and quadrant words printed on the row, so nothing is visible yet unsearchable.
+- **Filters and Focus mode** — filter by category and status; Focus mode narrows things to
+  unfinished *important and urgent* work — the first quadrant — and locks the filter controls.
 - **Three shortcuts** — `Ctrl+N` new, `Ctrl+F` search, `Esc` steps back one layer at a time.
 - **Optimistic updates** — tick / delete / reorder repaint immediately; if the write fails the list
   reloads from the database and a toast explains what happened.
@@ -75,8 +83,10 @@ search when it is embedded.
 
 ## Where the data lives
 
-One table, `tasks`, mapped by SQLModel: `id`, `title`, `priority`, `category`, `status`, `labels`,
-`note`, `due_date`, `sort_order`, `created_at`, `updated_at` — the last two are timezone-aware UTC.
+One table, `tasks`, mapped by SQLModel: `id`, `title`, `importance`, `urgency`, `category`,
+`status`, `labels`, `note`, `due_date`, `sort_order`, `created_at`, `updated_at` — the last two are
+timezone-aware UTC. The quadrant takes no column of its own: it is computed from `importance` ×
+`urgency`.
 
 `due_date` is a plain calendar date, not a timestamp: "when is this due" is a local-calendar
 question, and storing it as a moment would slip a day across time zones. `created_at` is filled in
@@ -84,8 +94,11 @@ by the model when a task is first saved; editing a task never touches it and onl
 `updated_at`.
 
 `initialize()` is idempotent: it creates the table on first run, and when it opens an older file it
-adds the missing `sort_order` / `labels` / `due_date` columns and backfills the manual order from
-newest to oldest. New tasks land at the top of the list.
+adds the missing `sort_order` / `labels` / `due_date` / `importance` / `urgency` columns. The manual
+order is backfilled only when `sort_order` itself is new, so later upgrades keep the arrangement you
+dragged into place. A legacy one-dimensional `priority` is converted on the first upgrade
+(high → important and urgent, medium → important, low → neither) and then dropped. New tasks land at
+the top of the list.
 
 ## Project layout
 
@@ -127,7 +140,7 @@ python scripts/check_architecture.py
 
 This is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
 high layers import only ports, that nothing does a dynamic import, that only `view/` touches `ui`,
-and that every function is fully annotated. Currently: **5 layers / 34 modules, all green.**
+and that every function is fully annotated. Currently: **5 layers / 37 modules, all green.**
 
 ## Small notes
 
@@ -135,6 +148,10 @@ and that every function is fully annotated. Currently: **5 layers / 34 modules, 
   color and window geometry live in `src/cs_todo/view/design.py`.
 - «后台任务» is a placeholder page by design: it shows a short explanation and deliberately offers
   no create button, so an empty page never looks broken.
-- Display text for priority / category / status lives in `src/cs_todo/models/constants.py`; both the
-  pills on screen and the search index read the same dictionary, so they cannot drift apart.
+- Display text for importance / urgency / quadrant / category / status lives in
+  `src/cs_todo/models/constants.py`; both the pills on screen and the search index read the same
+  dictionary, so they cannot drift apart.
+- The quadrant colors are not decorative: red (do now), blue (schedule), orange (delegate), grey
+  (later). Blue is the brand color rather than a warning tone because "important, not urgent" is
+  where long-term value lives.
 

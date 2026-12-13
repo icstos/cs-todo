@@ -12,13 +12,17 @@
 正确，也和 Material 自带日期选择器的形态一致。
 
 表单值不放在 ``use_state`` 里逐字回写（那会让每次敲键都重渲染整棵控件树）：
-三个文本框各自写进一份 :class:`TextBuffer`，选择项用 ``use_state`` 持有，截止日既用
-``use_state`` 驱动显示、又镜像进 :class:`DateBuffer` 供保存时读取。渲染时把这些
+三个文本框各自写进一份 :class:`TextBuffer`，选择项（重要度 / 紧急度 / 分类）用
+``use_state`` 持有，截止日既用 ``use_state`` 驱动显示、又镜像进 :class:`DateBuffer`
+供保存时读取。渲染时把这些
 数据对象登记到外层 ``form`` 字典，保存按钮点击时读 ``form`` 拿最新值 —— 唯一来源
 是数据对象，不是某个控件属性。
 
 "编辑缓冲区"是视图的临时状态：只有提交时才整体交给视图模型，避免逐字触发业务层。
 它不含判断规则，因此不违反"视图无业务逻辑"。
+
+两个维度（重要度 / 紧急度）而不是一维优先级：这是艾森豪威尔矩阵的输入，象限由
+:mod:`models.quadrant` 统一派生，表单只负责收集两个取值，不做任何换算。
 """
 from __future__ import annotations
 
@@ -28,8 +32,9 @@ from datetime import date
 
 import ui
 
-from cs_todo.models.constants import CATEGORY_LABEL, PRIORITY_LABEL
-from cs_todo.models.enums import Category, Priority
+from cs_todo.models.constants import CATEGORY_LABEL, IMPORTANCE_LABEL, URGENCY_LABEL
+from cs_todo.models.enums import Category
+from cs_todo.models.quadrant import Level, Quadrant, levels_of
 from cs_todo.models.task import Task
 from cs_todo.view.design import CATEGORY_ICON
 from cs_todo.view.formatting import format_date_label, format_timestamp
@@ -57,6 +62,10 @@ CONTROL_HEIGHT: int = 31
 
 #: 日期对话框里月历的宽度。日历会吃满父容器，这里定宽才有"一张日历"的样子。
 CALENDAR_WIDTH: int = 360
+
+#: 新任务的默认落点：重要、但不紧急 —— 刚记下来的事多半还得挑时间做。
+DEFAULT_IMPORTANCE: str = Level.HIGH.value
+DEFAULT_URGENCY: str = Level.LOW.value
 
 
 def _border() -> dict[ui.ControlState, ui.OutlineInputBorder]:
@@ -105,7 +114,8 @@ def _text_field(
         value=buffer.value,
         hint_text=hint,
         multiline=multiline,
-        min_lines=3 if multiline else None,
+        # 两行起：多行输入再高一点，整张表在最小窗口（560 高）里就装不下了
+        min_lines=2 if multiline else None,
         dense=True,
         filled=False,
         disabled=disabled,
@@ -165,6 +175,26 @@ def _due_field(value: date | None, on_click: Callable[[], None]) -> ui.Control:
     )
 
 
+def _level_choice(
+    labels: dict[str, str],
+    selected: str,
+    on_change: Callable[[str], None],
+) -> ui.Control:
+    """两个维度的两档选择：``重要 / 一般``、``紧急 / 不急``。
+
+    两个维度共用同一个渲染函数 —— 同一张表单里两块选择必须长得一模一样，
+    否则用户会以为它们分量不同。
+    """
+    return SegmentedChoice(
+        (
+            (Level.HIGH.value, labels[Level.HIGH.value], None),
+            (Level.LOW.value, labels[Level.LOW.value], None),
+        ),
+        selected=selected,
+        on_change=on_change,
+    )
+
+
 def _row(label: str, control: ui.Control, *, required: bool = False) -> ui.Control:
     """一行字段：左标签、右控件，纵向居中。写法只有这一处，每行共用。"""
     return ui.FormRow(
@@ -177,8 +207,19 @@ def _row(label: str, control: ui.Control, *, required: bool = False) -> ui.Contr
 
 
 @ui.component
-def TaskForm(task: Task | None, form: FormRegistry) -> ui.Control:
-    """任务表单。调用方用 ``key`` 区分新建 / 编辑，从而重置内部输入状态。"""
+def TaskForm(
+    task: Task | None,
+    form: FormRegistry,
+    *,
+    seed: Quadrant | None = None,
+) -> ui.Control:
+    """任务表单。调用方用 ``key`` 区分新建 / 编辑，从而重置内部输入状态。
+
+    Args:
+        task: 编辑目标；``None`` 表示新建。
+        form: 取值登记表，保存按钮从这里读最新值。
+        seed: 新建时的象限初值 —— 从四象限卡片点「+」进来，落在那一格。
+    """
     title = ui.use_ref(lambda: TextBuffer(task.title if task else "")).current
     labels = ui.use_ref(lambda: TextBuffer(task.labels if task else "")).current
     note = ui.use_ref(lambda: TextBuffer(task.note if task else "")).current
@@ -187,9 +228,13 @@ def TaskForm(task: Task | None, form: FormRegistry) -> ui.Control:
     due, set_due = ui.use_state(task.due_date if task else None)
     picker_open, set_picker_open = ui.use_state(False)
 
-    priority, set_priority = ui.use_state(
-        task.priority if task else Priority.MEDIUM.value
+    default_importance, default_urgency = (
+        levels_of(seed) if seed is not None else (DEFAULT_IMPORTANCE, DEFAULT_URGENCY)
     )
+    importance, set_importance = ui.use_state(
+        task.importance if task else default_importance
+    )
+    urgency, set_urgency = ui.use_state(task.urgency if task else default_urgency)
     category, set_category = ui.use_state(
         task.category if task else Category.WORK.value
     )
@@ -210,7 +255,8 @@ def TaskForm(task: Task | None, form: FormRegistry) -> ui.Control:
         labels=labels,
         note=note,
         due=due_ref,
-        priority=priority,
+        importance=importance,
+        urgency=urgency,
         category=category,
     )
 
@@ -243,19 +289,12 @@ def TaskForm(task: Task | None, form: FormRegistry) -> ui.Control:
             required=True,
         ),
         _row(
-            "优先级",
-            SegmentedChoice(
-                tuple(
-                    (value, PRIORITY_LABEL[value], None)
-                    for value in (
-                        Priority.HIGH.value,
-                        Priority.MEDIUM.value,
-                        Priority.LOW.value,
-                    )
-                ),
-                selected=priority,
-                on_change=set_priority,
-            ),
+            "重要度",
+            _level_choice(IMPORTANCE_LABEL, importance, set_importance),
+        ),
+        _row(
+            "紧急度",
+            _level_choice(URGENCY_LABEL, urgency, set_urgency),
         ),
         _row(
             "分类",
@@ -296,7 +335,7 @@ def TaskForm(task: Task | None, form: FormRegistry) -> ui.Control:
 
     return ui.Column(
         width=FORM_WIDTH,
-        spacing=ui.SPACE["3"],
+        spacing=ui.SPACE["2"] + 2,  # 10：七行叠起来不超过最小窗口的对话框可视区
         tight=True,
         controls=rows,
     )

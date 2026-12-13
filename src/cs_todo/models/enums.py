@@ -1,14 +1,16 @@
-"""领域枚举：任务属性、筛选档位与反馈语气。
+"""领域枚举：任务属性、筛选档位、视图模式与反馈语气。
 
 统一用 :class:`enum.StrEnum`（Python 3.11+）：既是强类型常量，又保持字符串语义，
 写库、做字典键、拼文案时不需要 ``.value`` 来回转换。字符串取值与迁移前逐字一致，
-旧库里的 ``"high"`` / ``"pending"`` 无需翻译。
+旧库里的 ``"pending"`` 无需翻译。
+
+轻重判断不在本模块 —— 重要度 / 紧急度与四象限见 :mod:`cs_todo.models.quadrant`。
 """
 from __future__ import annotations
 
 from enum import StrEnum
 
-__all__ = ["Category", "FilterStatus", "Priority", "Section", "TaskStatus", "ToastTone"]
+__all__ = ["Category", "FilterStatus", "Section", "TaskStatus", "ToastTone", "ViewMode"]
 
 
 class Section(StrEnum):
@@ -18,12 +20,11 @@ class Section(StrEnum):
     BACKGROUND = "background"
 
 
-class Priority(StrEnum):
-    """艾森豪威尔优先级。"""
+class ViewMode(StrEnum):
+    """今日任务的两种呈现方式：一条列表，或一张四象限看板。"""
 
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
+    LIST = "list"
+    QUADRANT = "quadrant"
 
 
 class Category(StrEnum):

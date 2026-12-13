@@ -4,29 +4,54 @@
 现在收口到 models，服务层用它做搜索匹配，视图层用它做胶囊文案 —— 改一处两边同步，
 也便于 Agent 静态核对"界面上出现的词"与"搜索能命中的词"是否一致。
 
+四象限的四个名字刻意写成动词短语（立即做 / 计划做 / 委托做 / 稍后做）：
+用户扫一眼就知道下一步动作，而不是再去换算"重要 + 紧急 = 什么"。
+
 颜色 / 图标属于视觉设计，不在这里，见 ``view.design``。
 """
 from __future__ import annotations
 
-from cs_todo.models.enums import Category, FilterStatus, Priority, TaskStatus
+from cs_todo.models.enums import Category, FilterStatus, TaskStatus
+from cs_todo.models.quadrant import Level, Quadrant
 
 __all__ = [
     "CATEGORY_LABEL",
-    "PRIORITY_LABEL",
-    "PRIORITY_SHORT",
+    "IMPORTANCE_LABEL",
+    "QUADRANT_HINT",
+    "QUADRANT_LABEL",
+    "QUADRANT_TRAIT",
     "STATUS_LABEL",
     "TASK_STATUS_LABEL",
+    "URGENCY_LABEL",
 ]
 
-PRIORITY_LABEL: dict[str, str] = {
-    Priority.HIGH.value: "高优先级",
-    Priority.MEDIUM.value: "中优先级",
-    Priority.LOW.value: "低优先级",
+IMPORTANCE_LABEL: dict[str, str] = {
+    Level.HIGH.value: "重要",
+    Level.LOW.value: "一般",
 }
-PRIORITY_SHORT: dict[str, str] = {
-    Priority.HIGH.value: "高",
-    Priority.MEDIUM.value: "中",
-    Priority.LOW.value: "低",
+URGENCY_LABEL: dict[str, str] = {
+    Level.HIGH.value: "紧急",
+    Level.LOW.value: "不急",
+}
+QUADRANT_LABEL: dict[str, str] = {
+    Quadrant.DO_NOW.value: "立即做",
+    Quadrant.SCHEDULE.value: "计划做",
+    Quadrant.DELEGATE.value: "委托做",
+    Quadrant.LATER.value: "稍后做",
+}
+#: 卡片抬头上的两个维度，写成「重要·紧急」—— 让 2×2 的两根轴在每一格里都看得见。
+QUADRANT_TRAIT: dict[str, str] = {
+    Quadrant.DO_NOW.value: "重要·紧急",
+    Quadrant.SCHEDULE.value: "重要·不急",
+    Quadrant.DELEGATE.value: "一般·紧急",
+    Quadrant.LATER.value: "一般·不急",
+}
+#: 悬停说明：一句"为什么"。
+QUADRANT_HINT: dict[str, str] = {
+    Quadrant.DO_NOW.value: "重要且紧急：马上处理",
+    Quadrant.SCHEDULE.value: "重要不紧急：安排时间做",
+    Quadrant.DELEGATE.value: "紧急不重要：交给别人做",
+    Quadrant.LATER.value: "不重要也不紧急：有空再说",
 }
 CATEGORY_LABEL: dict[str, str] = {
     Category.WORK.value: "工作",

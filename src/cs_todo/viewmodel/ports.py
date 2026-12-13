@@ -8,8 +8,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
-from cs_todo.models.enums import Section
+from cs_todo.models.enums import Section, ViewMode
 from cs_todo.models.events import Notice, Shortcut
+from cs_todo.models.quadrant import Quadrant
 from cs_todo.models.state import AppState, TaskDraft, ViewState
 
 __all__ = ["TodoViewModel"]
@@ -39,6 +40,8 @@ class TodoViewModel(Protocol):
 
     def select_section(self, section: Section) -> None: ...
 
+    def set_view_mode(self, mode: ViewMode) -> None: ...
+
     def set_category(self, value: str) -> None: ...
 
     def set_status(self, value: str) -> None: ...
@@ -49,7 +52,7 @@ class TodoViewModel(Protocol):
 
     def toggle_focus(self) -> None: ...
 
-    def open_add(self) -> None: ...
+    def open_add(self, quadrant: Quadrant | None = None) -> None: ...
 
     def open_edit(self, task_id: int) -> None: ...
 

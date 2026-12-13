@@ -8,17 +8,48 @@
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
-from cs_todo.models.enums import Section, TaskStatus, ToastTone
+from cs_todo.models.enums import Section, TaskStatus, ToastTone, ViewMode
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.events import Shortcut
-from cs_todo.models.state import AppState, TaskChanges, TaskDraft, ViewState
+from cs_todo.models.quadrant import QUADRANT_ORDER, Quadrant
+from cs_todo.models.state import (
+    AppState,
+    QuadrantGroup,
+    TaskChanges,
+    TaskDraft,
+    ViewState,
+)
 from cs_todo.models.task import Task
 from cs_todo.service.ports import TaskService
 from cs_todo.viewmodel.base import ViewModel
 
-__all__ = ["TodoViewModelImpl"]
+__all__ = ["TodoViewModelImpl", "group_quadrants"]
+
+
+def group_quadrants(tasks: Sequence[Task]) -> tuple[QuadrantGroup, ...]:
+    """把任务分进四个象限，未完成在前、同组内保持拖拽顺序。
+
+    纯函数：不碰服务、不碰 UI，脱离会话即可断言。稳定的按键排序保证
+    "同一象限里的相对顺序"与列表视图完全一致，用户切来切去不会看到两种排法。
+    """
+    buckets: dict[Quadrant, list[Task]] = {quadrant: [] for quadrant in QUADRANT_ORDER}
+    for task in tasks:
+        buckets[task.quadrant].append(task)
+    return tuple(
+        QuadrantGroup(
+            quadrant,
+            tuple(sorted(buckets[quadrant], key=_completed_last)),
+        )
+        for quadrant in QUADRANT_ORDER
+    )
+
+
+def _completed_last(task: Task) -> bool:
+    """已完成排到后面：眼睛先看到还欠着的事。"""
+    return task.status == TaskStatus.COMPLETED.value
 
 
 class TodoViewModelImpl(ViewModel[AppState]):
@@ -53,7 +84,9 @@ class TodoViewModelImpl(ViewModel[AppState]):
             self._view_cache = ViewState(
                 all_tasks=state.tasks,
                 visible_tasks=visible,
+                quadrants=group_quadrants(visible),
                 section=state.section,
+                view_mode=state.view_mode,
                 completed=completed,
                 total=total,
                 category=state.category,
@@ -64,6 +97,7 @@ class TodoViewModelImpl(ViewModel[AppState]):
                 form_open=state.form_open,
                 editing_id=state.editing_id,
                 editing_task=editing,
+                form_seed=state.form_seed,
                 delete_id=state.delete_id,
                 delete_target=deleting,
             )
@@ -93,6 +127,12 @@ class TodoViewModelImpl(ViewModel[AppState]):
         """切换左侧子菜单分区；切回时保持原有筛选与任务快照不变。"""
         if section != self._state.section:
             self._set(section=section)
+            self._flush()
+
+    def set_view_mode(self, mode: ViewMode) -> None:
+        """切换今日任务的呈现方式（列表 / 四象限）。"""
+        if mode is not self._state.view_mode:
+            self._set(view_mode=mode)
             self._flush()
 
     # ------------------------------------------------------------------ 筛选条件
@@ -125,23 +165,23 @@ class TodoViewModelImpl(ViewModel[AppState]):
         self._flush()
 
     # ------------------------------------------------------------------ 表单
-    def open_add(self) -> None:
-        """打开新建表单。"""
-        self._set(form_open=True, editing_id=None)
+    def open_add(self, quadrant: Quadrant | None = None) -> None:
+        """打开新建表单；从四象限看板进来时带上那一格的维度作为初值。"""
+        self._set(form_open=True, editing_id=None, form_seed=quadrant)
         self._flush()
 
     def open_edit(self, task_id: int) -> None:
         """打开编辑表单。"""
         if self._find(task_id) is None:
             return
-        self._set(form_open=True, editing_id=task_id)
+        self._set(form_open=True, editing_id=task_id, form_seed=None)
         self._flush()
 
     def close_form(self) -> None:
         """关闭表单并清除编辑目标。"""
         if not self._state.form_open and self._state.editing_id is None:
             return
-        self._set(form_open=False, editing_id=None)
+        self._set(form_open=False, editing_id=None, form_seed=None)
         self._flush()
 
     def save_form(self, draft: TaskDraft) -> None:
@@ -151,7 +191,8 @@ class TodoViewModelImpl(ViewModel[AppState]):
             if editing_id is not None:
                 changes: TaskChanges = {
                     "title": draft.title,
-                    "priority": draft.priority,
+                    "importance": draft.importance,
+                    "urgency": draft.urgency,
                     "category": draft.category,
                     "note": draft.note,
                     "labels": draft.labels,
@@ -173,7 +214,9 @@ class TodoViewModelImpl(ViewModel[AppState]):
             return
 
         self._notify(message, ToastTone.SUCCESS)
-        self._state = replace(self._state, form_open=False, editing_id=None)
+        self._state = replace(
+            self._state, form_open=False, editing_id=None, form_seed=None
+        )
         self._reload_tasks()
         self._flush()
 

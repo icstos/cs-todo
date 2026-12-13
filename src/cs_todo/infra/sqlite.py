@@ -1,7 +1,8 @@
 """SQLite 实现：把数据库技术细节挡在 :class:`TaskRepository` 之后。
 
 数据库位置与迁移前的 ``<项目根>/cs_todo.db`` 完全一致 —— 迁移不触碰用户数据。
-``initialize()`` 同时负责历史库补列（``sort_order`` / ``labels``）与排序回填。
+``initialize()`` 同时负责历史库补列（``sort_order`` / ``labels`` / ``due_date`` /
+``importance`` / ``urgency``）与排序回填。
 """
 from __future__ import annotations
 
@@ -54,16 +55,18 @@ class SqliteTaskRepository(TaskRepository):
 
     @staticmethod
     def _migrate_legacy_columns() -> None:
-        """老库补 ``sort_order`` / ``labels`` / ``due_date``，只在补了 ``sort_order`` 时回填顺序。
+        """老库补列；只有补 ``sort_order`` 时才回填顺序，只有首次补 ``importance``
+        时才把旧的 ``priority`` 换算成两个维度。
 
         回填只跟着 ``sort_order`` 走：那时所有行都是默认值 0，没有任何顺序可丢。
-        补 ``labels`` / ``due_date`` 时**不动**顺序 —— 用户拖出来的排列是数据的一部分，
-        每次升级都被重排成“最新创建在最前”，拖拽排序就白做了。
+        补 ``labels`` / ``due_date`` / 两个维度时**不动**顺序 —— 用户拖出来的排列
+        是数据的一部分，每次升级都重排成"最新创建在最前"，拖拽排序就白做了。
         """
         with _engine.connect() as conn:
             columns = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(tasks)")]
-            needs_backfill = "sort_order" not in columns
-            if needs_backfill:
+
+            needs_order_backfill = "sort_order" not in columns
+            if needs_order_backfill:
                 conn.exec_driver_sql(
                     "ALTER TABLE tasks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
                 )
@@ -74,9 +77,44 @@ class SqliteTaskRepository(TaskRepository):
             if "due_date" not in columns:
                 # 截止日可以没有：旧任务保持 NULL，界面就不画徽标
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN due_date DATE")
+
+            first_split = "importance" not in columns
+            if first_split:
+                # 默认落在第二象限（重要不紧急）：新写的任务多半还没到"立刻做"的火候
+                conn.exec_driver_sql(
+                    "ALTER TABLE tasks ADD COLUMN importance TEXT NOT NULL DEFAULT 'high'"
+                )
+            if "urgency" not in columns:
+                conn.exec_driver_sql(
+                    "ALTER TABLE tasks ADD COLUMN urgency TEXT NOT NULL DEFAULT 'low'"
+                )
+            if first_split and "priority" in columns:
+                # 一维旧值 → 两个维度：高 = 重要且紧急、中 = 重要不紧急、低 = 都不。
+                # 只搬一次：之后再跑，priority 已不再被读写。
+                conn.exec_driver_sql(
+                    "UPDATE tasks SET "
+                    "importance = CASE priority WHEN 'low' THEN 'low' ELSE 'high' END, "
+                    "urgency = CASE priority WHEN 'high' THEN 'high' ELSE 'low' END"
+                )
+            if "priority" in columns:
+                # 唯一的旧列：数据已搬进两个维度，连索引一起丢掉，免得后来者误读。
+                # SQLite < 3.35 不支持 DROP COLUMN —— 那就留着，不影响功能。
+                conn.exec_driver_sql("DROP INDEX IF EXISTS ix_tasks_priority")
+                try:
+                    conn.exec_driver_sql("ALTER TABLE tasks DROP COLUMN priority")
+                except Exception:  # noqa: BLE001 - 老 SQLite 不支持删列，留着即可
+                    pass
+
+            # create_all 只建缺失的**表**，不会给已有表补索引，这里补齐。
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_tasks_importance ON tasks (importance)"
+            )
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_tasks_urgency ON tasks (urgency)"
+            )
             conn.commit()
 
-        if not needs_backfill:
+        if not needs_order_backfill:
             return
 
         with _session_scope() as session:
@@ -104,7 +142,8 @@ class SqliteTaskRepository(TaskRepository):
             sort_order = (min_order - 1) if min_order is not None else 0
             task = Task(
                 title=draft.title,
-                priority=draft.priority,
+                importance=draft.importance,
+                urgency=draft.urgency,
                 category=draft.category,
                 note=draft.note,
                 labels=draft.labels,

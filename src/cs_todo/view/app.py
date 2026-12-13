@@ -3,6 +3,10 @@
 本模块不保存业务状态、不做业务判断：``state = vm.view`` 是唯一输入，所有点击 /
 输入 / 快捷键都只调用视图模型的方法。对话框用 ``use_dialog`` 按状态挂载；空态区分
 "被筛掉"与"真的没有"，只有后者给新建入口。
+
+今日任务有两种呈现方式，共用同一份筛选结果：**列表**（可拖拽排序）与**四象限看板**
+（按重要 × 紧急分格）。切换只动 ``state.view_mode``，两种视图都在同一次渲染里由
+状态决定，不做命令式的显隐切换。
 """
 from __future__ import annotations
 
@@ -11,10 +15,11 @@ from datetime import date
 
 import ui
 
-from cs_todo.models.enums import Category, Priority, Section
+from cs_todo.models.enums import Category, Section, ViewMode
+from cs_todo.models.quadrant import Level, Quadrant
 from cs_todo.models.state import TaskDraft, ViewState
 from cs_todo.view.design import (
-    PRIORITY_COLOR,
+    QUADRANT_COLOR,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
@@ -23,13 +28,30 @@ from cs_todo.view.filter_bar import FilterBar
 from cs_todo.view.formatting import format_today
 from cs_todo.view.hooks import use_notices, use_shortcuts, use_vm
 from cs_todo.view.progress import CompletionRing
+from cs_todo.view.quadrants import QuadrantBoard
 from cs_todo.view.search_bar import SearchBar
+from cs_todo.view.segments import SegmentedChoice
 from cs_todo.view.sidebar import Sidebar
 from cs_todo.view.task_form import FormRegistry, TaskForm
 from cs_todo.view.task_item import TaskItem
 from cs_todo.viewmodel.ports import TodoViewModel
 
-__all__ = ["App", "background_placeholder"]
+__all__ = ["App", "background_placeholder", "view_switch"]
+
+#: 视图切换的两个选项：顺序即"默认在前"的直觉顺序（列表 → 四象限）。
+_VIEW_MODES: tuple[tuple[str, str, ui.IconData], ...] = (
+    (ViewMode.LIST.value, "列表", ui.Icons.VIEW_LIST),
+    (ViewMode.QUADRANT.value, "四象限", ui.Icons.GRID_3X3),
+)
+
+
+def view_switch(mode: ViewMode, on_change: Callable[[ViewMode], None]) -> ui.Control:
+    """列表 / 四象限的分段切换：两个图标 + 短文案，放在搜索框右侧。"""
+    return SegmentedChoice(
+        _VIEW_MODES,
+        selected=mode.value,
+        on_change=lambda value: on_change(ViewMode(value)),
+    )
 
 
 def background_placeholder() -> ui.Control:
@@ -72,10 +94,10 @@ def _empty_state(state: ViewState, on_add: Callable[[], None]) -> ui.Control:
         icon_color = None
         action = None
     elif state.focus_mode:
-        text = "暂无高优先级任务"
+        text = "暂无重要且紧急的任务"
         hint = "保持专注，继续推进！"
         icon = ui.Icons.CENTER_FOCUS_STRONG
-        icon_color = PRIORITY_COLOR[Priority.HIGH.value]
+        icon_color = QUADRANT_COLOR[Quadrant.DO_NOW.value]
         action = None
     else:
         text = "暂无任务"
@@ -129,7 +151,8 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         vm.save_form(
             TaskDraft(
                 title=read_text("title"),
-                priority=str(form_registry.get("priority", Priority.MEDIUM.value)),
+                importance=str(form_registry.get("importance", Level.HIGH.value)),
+                urgency=str(form_registry.get("urgency", Level.LOW.value)),
                 category=str(form_registry.get("category", Category.WORK.value)),
                 note=read_text("note"),
                 labels=read_text("labels"),
@@ -147,10 +170,13 @@ def App(*, vm: TodoViewModel) -> ui.Control:
     ui.use_dialog(
         ui.AlertDialog(
             modal=True,
+            # 矮窗口（最小 560 高）里表单比可视区高：让内容自己滚，标题与操作区留在原位。
+            scrollable=True,
             title="新建任务" if state.editing_id is None else "编辑任务",
             content=TaskForm(
                 task=state.editing_task,
                 form=form_registry,
+                seed=state.form_seed,
                 key=f"task-form-{state.editing_id or 'new'}",
             ),
             actions=[
@@ -191,9 +217,9 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         else None
     )
 
-    # ---------------------------------------------------------------- 列表
-    list_content: ui.Control = (
-        ui.ReorderableListView(
+    # ---------------------------------------------------------------- 列表 / 看板
+    def task_list() -> ui.Control:
+        return ui.ReorderableListView(
             controls=[
                 TaskItem(
                     key=f"task-{task.id}",
@@ -212,9 +238,28 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             show_default_drag_handles=False,
             on_reorder=handle_reorder,
         )
-        if state.visible_tasks
-        else _empty_state(state, vm.open_add)
-    )
+
+    def quadrant_board() -> ui.Control:
+        return ui.Container(
+            content=QuadrantBoard(
+                state.quadrants,
+                on_toggle=vm.toggle_task,
+                on_edit=vm.open_edit,
+                on_add=vm.open_add,
+            ),
+            expand=True,
+            padding=ui.Padding.symmetric(
+                horizontal=ui.SPACE["6"], vertical=ui.SPACE["3"]
+            ),
+        )
+
+    if not state.visible_tasks:
+        # 一条都没有时，看板四格全空只是噪声 —— 统一回到一句说明。
+        detail = _empty_state(state, vm.open_add)
+    elif state.view_mode is ViewMode.QUADRANT:
+        detail = quadrant_board()
+    else:
+        detail = task_list()
 
     meta: list[ui.Control] = [
         ui.Text(format_today(), size=ui.FONT_SIZE["small"], color=TEXT_SECONDARY),
@@ -228,7 +273,7 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         ui.Text(
             "专注模式" if state.focus_mode else "全部任务",
             size=ui.FONT_SIZE["small"],
-            color=PRIORITY_COLOR[Priority.HIGH.value]
+            color=QUADRANT_COLOR[Quadrant.DO_NOW.value]
             if state.focus_mode
             else TEXT_SECONDARY,
             weight=ui.FontWeight.W_600 if state.focus_mode else ui.FontWeight.W_400,
@@ -283,10 +328,28 @@ def App(*, vm: TodoViewModel) -> ui.Control:
                 ),
                 ui.Container(height=1, bgcolor=ui.Colors.OUTLINE_VARIANT),
                 ui.Container(
-                    content=SearchBar(
-                        value=state.search_query,
-                        on_change=vm.set_search_query,
-                        focus_key=state.search_focus_key,
+                    content=ui.Row(
+                        controls=[
+                            # 搜索框吃掉剩余宽度：窗口变窄时先挤搜索框，切换器不被压。
+                            ui.Container(
+                                content=SearchBar(
+                                    value=state.search_query,
+                                    on_change=vm.set_search_query,
+                                    focus_key=state.search_focus_key,
+                                ),
+                                expand=True,
+                            ),
+                            view_switch(state.view_mode, vm.set_view_mode),
+                            ui.Button(
+                                "新建任务",
+                                icon=ui.Icons.ADD,
+                                tooltip="Ctrl+N",
+                                style_type=ui.StyleType.PRIMARY,
+                                on_click=lambda _: vm.open_add(),
+                            ),
+                        ],
+                        spacing=ui.SPACE["3"],
+                        vertical_alignment=ui.CrossAxisAlignment.CENTER,
                     ),
                     padding=ui.Padding.symmetric(
                         horizontal=ui.SPACE["6"], vertical=ui.SPACE["2"] + 2
@@ -300,14 +363,13 @@ def App(*, vm: TodoViewModel) -> ui.Control:
                         on_category=vm.set_category,
                         on_status=vm.set_status,
                         on_focus=vm.toggle_focus,
-                        on_add=vm.open_add,
                     ),
                     padding=ui.Padding.symmetric(
                         horizontal=ui.SPACE["6"], vertical=ui.SPACE["2"]
                     ),
                 ),
                 ui.Container(height=1, bgcolor=ui.Colors.OUTLINE_VARIANT),
-                list_content,
+                detail,
             ],
             spacing=0,
             expand=True,

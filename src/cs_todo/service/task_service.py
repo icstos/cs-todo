@@ -2,16 +2,22 @@
 
 不认识 SQLite，也不认识任何控件：构造时只拿到 :class:`~infra.ports.TaskRepository`
 抽象。搜索命中的文案来自 :mod:`models.constants` —— 与界面文案同源，避免"看得见却
-搜不到"的漂移。
+搜不到"的漂移；四象限的判定只在 :mod:`models.quadrant` 里有一份。
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 from cs_todo.infra.ports import TaskRepository
-from cs_todo.models.constants import CATEGORY_LABEL, PRIORITY_LABEL, PRIORITY_SHORT
-from cs_todo.models.enums import Category, FilterStatus, Priority, TaskStatus
+from cs_todo.models.constants import (
+    CATEGORY_LABEL,
+    IMPORTANCE_LABEL,
+    QUADRANT_LABEL,
+    URGENCY_LABEL,
+)
+from cs_todo.models.enums import Category, FilterStatus, TaskStatus
 from cs_todo.models.errors import InvalidTaskError
+from cs_todo.models.quadrant import Level, Quadrant
 from cs_todo.models.state import TaskChanges, TaskDraft
 from cs_todo.models.task import Task
 from cs_todo.service.ports import TaskService
@@ -22,7 +28,7 @@ _TEXT_FIELDS = ("title", "note", "labels")
 
 
 def _matches_search(task: Task, query: str) -> bool:
-    """在标题、备注、标签与分类 / 优先级文案中模糊匹配（不区分大小写）。"""
+    """在标题、备注、标签、分类与两个维度（含象限名）中模糊匹配（不区分大小写）。"""
     needle = query.strip().lower()
     if not needle:
         return True
@@ -32,8 +38,9 @@ def _matches_search(task: Task, query: str) -> bool:
             task.note,
             task.labels,
             CATEGORY_LABEL.get(task.category, ""),
-            PRIORITY_LABEL.get(task.priority, ""),
-            PRIORITY_SHORT.get(task.priority, ""),
+            IMPORTANCE_LABEL.get(task.importance, ""),
+            URGENCY_LABEL.get(task.urgency, ""),
+            QUADRANT_LABEL.get(task.quadrant.value, ""),
         )
     ).lower()
     return needle in haystack
@@ -61,7 +68,8 @@ class TaskServiceImpl(TaskService):
         """校验并新建任务。"""
         cleaned = TaskDraft(
             title=draft.title.strip(),
-            priority=draft.priority or Priority.MEDIUM.value,
+            importance=draft.importance or Level.HIGH.value,
+            urgency=draft.urgency or Level.LOW.value,
             category=draft.category or Category.WORK.value,
             note=draft.note.strip(),
             labels=draft.labels.strip(),
@@ -105,10 +113,11 @@ class TaskServiceImpl(TaskService):
     ) -> list[Task]:
         """按专注模式 / 分类 / 状态 / 关键词筛选，保留用户自定义排序。"""
         if focus_mode:
+            # 专注 = 只留"重要且紧急"的未完成任务，也就是第一象限
             filtered = [
                 task
                 for task in tasks
-                if task.priority == Priority.HIGH.value
+                if task.quadrant is Quadrant.DO_NOW
                 and task.status == TaskStatus.PENDING.value
             ]
         else:
