@@ -14,7 +14,7 @@ from dataclasses import replace
 from cs_todo.models.enums import Section, TaskStatus, ToastTone, ViewMode
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.events import Shortcut
-from cs_todo.models.quadrant import QUADRANT_ORDER, Quadrant
+from cs_todo.models.quadrant import QUADRANT_ORDER, Quadrant, levels_of
 from cs_todo.models.state import (
     AppState,
     QuadrantGroup,
@@ -26,7 +26,7 @@ from cs_todo.models.task import Task
 from cs_todo.service.ports import TaskService
 from cs_todo.viewmodel.base import ViewModel
 
-__all__ = ["TodoViewModelImpl", "group_quadrants"]
+__all__ = ["TodoViewModelImpl", "drop_index", "group_quadrants"]
 
 
 def group_quadrants(tasks: Sequence[Task]) -> tuple[QuadrantGroup, ...]:
@@ -45,6 +45,25 @@ def group_quadrants(tasks: Sequence[Task]) -> tuple[QuadrantGroup, ...]:
         )
         for quadrant in QUADRANT_ORDER
     )
+
+
+def drop_index(
+    ordered: Sequence[Task],
+    quadrant: Quadrant,
+    before_id: int | None,
+) -> int:
+    """算出被拖动任务在新顺序里的落点下标。
+
+    ``before_id`` 是"插到这一条前面"的锚点（落在某一行上）；为 ``None`` 表示
+    "落到这一格末尾"（落在卡片空白处）—— 那时跟在该象限最后一条之后；这一格
+    空着就放到最前。纯函数，脱离会话即可断言。
+    """
+    if before_id is not None:
+        for index, task in enumerate(ordered):
+            if task.id == before_id:
+                return index
+    members = [index for index, task in enumerate(ordered) if task.quadrant is quadrant]
+    return members[-1] + 1 if members else 0
 
 
 def _completed_last(task: Task) -> bool:
@@ -322,6 +341,55 @@ class TodoViewModelImpl(ViewModel[AppState]):
         except Exception:
             self._reload_tasks()
             self._notify("排序保存失败，请重试", ToastTone.ERROR)
+        self._flush()
+
+    def move_task(
+        self,
+        task_id: int,
+        quadrant: Quadrant,
+        before_id: int | None = None,
+    ) -> None:
+        """拖放落位：既改象限（重要度 / 紧急度），也改它在这一格里的位置。
+
+        只移动被拖的那一条 —— 其余任务的相对次序原样不动，所以列表视图与看板
+        里"同一批任务的先后"始终对得上。落点判定交给 :func:`drop_index`。
+        """
+        task = self._find(task_id)
+        if task is None:
+            return
+
+        ordered = sorted(self._state.tasks, key=lambda item: item.sort_order)
+        rest = [item for item in ordered if item.id != task_id]
+        index = drop_index(rest, quadrant, before_id)
+        importance, urgency = levels_of(quadrant)
+        moved = task.model_copy(
+            update={
+                "importance": importance.value,
+                "urgency": urgency.value,
+            }
+        )
+        merged = [*rest[:index], moved, *rest[index:]]
+        if merged == ordered:
+            return  # 原地落回、维度没变：什么都不用写
+
+        self._set(
+            tasks=tuple(
+                item.model_copy(update={"sort_order": position})
+                for position, item in enumerate(merged)
+            )
+        )
+        try:
+            self._service.update_task(
+                task_id,
+                TaskChanges(
+                    importance=importance.value,
+                    urgency=urgency.value,
+                ),
+            )
+            self._service.reorder_tasks([item.id for item in merged])
+        except Exception:
+            self._reload_tasks()
+            self._notify("移动失败，请重试", ToastTone.ERROR)
         self._flush()
 
     # ------------------------------------------------------------------ 快捷键

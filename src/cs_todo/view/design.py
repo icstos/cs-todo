@@ -32,6 +32,11 @@ __all__ = [
     "QUADRANT_FILL",
     "QUADRANT_ICON",
     "QUADRANT_ON",
+    "QUADRANT_EDGE_ALPHA",
+    "QUADRANT_EDGE_HOVER_ALPHA",
+    "QUADRANT_SPINE_ALPHA",
+    "QUADRANT_TINT_ALPHA",
+    "QUADRANT_TINT_HOVER_ALPHA",
     "QUADRANT_TRACK",
     "SIDEBAR_HEADER_PADDING",
     "SIDEBAR_ROW_PADDING",
@@ -47,6 +52,7 @@ __all__ = [
     "WINDOW_MIN_WIDTH",
     "WINDOW_WIDTH",
     "category_label",
+    "quadrant_tint",
 ]
 
 #: 品牌蓝：唯一允许写在应用侧的色值，交给 cs-ui 色板引擎展开成 46 个角色。
@@ -95,6 +101,28 @@ QUADRANT_ON: dict[str, str] = {
 }
 #: 四象限小图章里未选中格的描边色：比正文描边重一点，7px 的小方块才看得见。
 QUADRANT_TRACK: str = ui.Colors.with_opacity(0.55, ui.Colors.ON_SURFACE_VARIANT)
+
+#: 象限底色的四档透明度：同一支象限色按深浅复用，四格才是"一个家族"而不是四张彩纸。
+#: 卡片底 5.5% —— 分区看得出，又不把标题压成彩底；拖拽悬停提到 12%，落点读得出来；
+#: 左侧 3px 背脊取 55%，比底重、比文字轻，像书脊一样标出这一格的身份。
+QUADRANT_TINT_ALPHA: float = 0.055
+QUADRANT_TINT_HOVER_ALPHA: float = 0.12
+QUADRANT_EDGE_ALPHA: float = 0.22
+QUADRANT_EDGE_HOVER_ALPHA: float = 0.5
+QUADRANT_SPINE_ALPHA: float = 0.55
+
+
+def quadrant_tint(value: str, alpha: float = QUADRANT_TINT_ALPHA) -> str:
+    """象限色的透明度投影：卡片底、背脊、描边、插入线都从这里取，色值只有一份。
+
+    Args:
+        value: 象限取值（``Quadrant`` 的字符串）。
+        alpha: 透明度，取值见 ``QUADRANT_*_ALPHA`` 常量。
+
+    Returns:
+        可直接赋给 ``bgcolor`` / ``border`` 的颜色字符串。
+    """
+    return ui.Colors.with_opacity(alpha, QUADRANT_COLOR[value])
 QUADRANT_ICON: dict[str, str] = {
     Quadrant.DO_NOW.value: ui.Icons.FLASH_ON,
     Quadrant.SCHEDULE.value: ui.Icons.EVENT_AVAILABLE,

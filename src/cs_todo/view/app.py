@@ -246,6 +246,7 @@ def App(*, vm: TodoViewModel) -> ui.Control:
                 on_toggle=vm.toggle_task,
                 on_edit=vm.open_edit,
                 on_add=vm.open_add,
+                on_move=vm.move_task,
             ),
             expand=True,
             padding=ui.Padding.symmetric(
@@ -279,6 +280,17 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             weight=ui.FontWeight.W_600 if state.focus_mode else ui.FontWeight.W_400,
         ),
     ]
+    if state.view_mode is ViewMode.QUADRANT:
+        meta.extend(
+            [
+                ui.Text("·", size=ui.FONT_SIZE["small"], color=ui.Colors.OUTLINE_VARIANT),
+                ui.Text(
+                    "拖动任务可换象限",
+                    size=ui.FONT_SIZE["small"],
+                    color=TEXT_SECONDARY,
+                ),
+            ]
+        )
     if state.search_query.strip():
         meta.extend(
             [

@@ -24,7 +24,13 @@ structure where the UI never touches the database and the business rules never t
   Category, labels and notes live on the same row.
 - **List ⇄ quadrant, one click apart** — the switch sits right of the search box, and both views
   share one filtered set: the list is for working down a plan, the board is for seeing what must
-  move now. Every quadrant card has its own «+», and a task created there lands in that card.
+  move now. Every quadrant card has its own tinted background and a coloured spine, so the four
+  regions read apart at a glance; each card's «+» creates a task right inside it.
+- **Drag inside the board** — drop a task on another quadrant to change its importance and urgency,
+  drop it on a row to land right above that row, drop it on empty space to append it to that
+  quadrant. While dragging, the row you picked leaves an equal-height placeholder (the list never
+  jumps), the pointer carries a titled chip in the quadrant's colour, and both the target card and
+  the insertion line light up — you know where it will land before you let go.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
   category to work.
@@ -34,7 +40,8 @@ structure where the UI never touches the database and the business rules never t
   read-only when you edit a task.
 - **Tick to finish** — completed rows go grey with a strikethrough, and the ring in the header shows
   both the percentage and the absolute `done/total`.
-- **Drag to reorder** — the order you leave behind is the order that is saved.
+- **Drag to reorder** — drag in the list to sort, drag in the board to change quadrant; the order
+  you leave behind is the order that is saved.
 - **Search that matches what you see** — title, note, labels, and the very category, importance,
   urgency and quadrant words printed on the row, so nothing is visible yet unsearchable.
 - **Filters and Focus mode** — filter by category and status; Focus mode narrows things to

@@ -70,6 +70,13 @@ class TodoViewModel(Protocol):
 
     def reorder(self, old_index: int, new_index: int) -> None: ...
 
+    def move_task(
+        self,
+        task_id: int,
+        quadrant: Quadrant,
+        before_id: int | None = None,
+    ) -> None: ...
+
     def handle_escape(self) -> None: ...
 
     def on_shortcut(self, shortcut: Shortcut) -> None: ...
