@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from typing import Protocol, runtime_checkable
 
 from cs_todo.models.enums import Section, ViewMode

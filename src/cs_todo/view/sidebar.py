@@ -1,4 +1,4 @@
-"""任务管理左侧子菜单列：今日任务 / 后台任务。
+"""任务管理左侧子菜单列：今日任务 / 日历 / 后台任务。
 
 与 cs-project-management 的侧栏同构：顶部一行纯文字标识（无 logo / 副标题 /
 搜索），下面是一行式的菜单项，选中态是"淡主色底 + 左侧强调竖条"。几何量全部
@@ -31,6 +31,7 @@ SIDE_TITLE = "任务管理"
 #: 菜单项定义：分区、图标、选中态图标、标签。
 _NAV: tuple[tuple[Section, str, str, str], ...] = (
     (Section.TODAY, ui.Icons.TODAY, ui.Icons.CHECK_CIRCLE, "今日任务"),
+    (Section.CALENDAR, ui.Icons.CALENDAR_MONTH_OUTLINED, ui.Icons.CALENDAR_MONTH, "日历"),
     (Section.BACKGROUND, ui.Icons.HOURGLASS_TOP, ui.Icons.CLOUD_QUEUE, "后台任务"),
 )
 
@@ -51,7 +52,7 @@ def menu_items(current: Section) -> list[NavItem]:
         current: 当前选中的分区。
 
     Returns:
-        侧栏行数据列表，顺序固定为「今日任务、后台任务」。
+        侧栏行数据列表，顺序固定为「今日任务、日历、后台任务」。
     """
     return [
         NavItem(

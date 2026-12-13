@@ -24,6 +24,9 @@ from cs_todo.models.quadrant import Quadrant
 __all__ = [
     "BORDER_SUBTLE",
     "BRAND_PRIMARY",
+    "CALENDAR_CHIP_ALPHA",
+    "CALENDAR_CHIP_HOVER_ALPHA",
+    "CALENDAR_LINE",
     "CATEGORY_COLOR",
     "CATEGORY_ICON",
     "DUE_COLOR",
@@ -43,6 +46,8 @@ __all__ = [
     "SIDEBAR_SELECTED_BAR",
     "SIDEBAR_TITLE_SIZE",
     "SIDEBAR_WIDTH",
+    "SUCCESS_FILL",
+    "SUCCESS_ON",
     "SUCCESS_TEXT",
     "TEXT_MUTED",
     "TEXT_PRIMARY",
@@ -79,6 +84,17 @@ TEXT_MUTED: str = ui.overlay(0.55)
 BORDER_SUBTLE: str = ui.Colors.OUTLINE_VARIANT
 #: M3 角色没有 success，完成态走 cs-ui 的语义文字档（对比度已解算）。
 SUCCESS_TEXT: str = ui.semantic_text("success")
+#: 完成态的三档语义色：文字 / 实底 / 实底上的字。日历里的"做完的事"统一用它，
+#: 和列表的勾选、页头的百分比环是同一种绿。
+SUCCESS_FILL: str = ui.semantic("success")
+SUCCESS_ON: str = ui.on_semantic("success")
+
+#: 日历：任务条底色取所属象限色 7% —— 与四象限卡片的 5.5% 同一支色，略重一点，
+#: 因为它只有 40px 高、还要压住一行字。左侧 3px 的实色竖条负责"一眼分辨类型"。
+CALENDAR_CHIP_ALPHA: float = 0.07
+CALENDAR_CHIP_HOVER_ALPHA: float = 0.13
+#: 时间轴的整点基线：比正文描边淡一档，16 条横线叠在一起也不喧宾夺主。
+CALENDAR_LINE: str = ui.Colors.with_opacity(0.6, ui.Colors.OUTLINE_VARIANT)
 
 #: 四象限：text 档给文字与图标、fill/on 档给实底（专注模式胶囊）。
 QUADRANT_COLOR: dict[str, str] = {

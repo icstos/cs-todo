@@ -14,9 +14,14 @@ __all__ = ["Category", "FilterStatus", "Section", "TaskStatus", "ToastTone", "Vi
 
 
 class Section(StrEnum):
-    """左侧子菜单：任务管理的两个视图分区。"""
+    """左侧子菜单：任务管理的三个分区。
+
+    顺序即界面顺序：清单 → 日历 → 占位页。``CALENDAR`` 夹在两者之间，因为
+    "今天要做什么"（清单）与"哪天要做什么"（日历）是同一件事的两种问法。
+    """
 
     TODAY = "today"
+    CALENDAR = "calendar"
     BACKGROUND = "background"
 
 

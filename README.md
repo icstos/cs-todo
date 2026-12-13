@@ -5,8 +5,8 @@
 [![SQLite](https://img.shields.io/badge/Storage-SQLite-lightgrey)](https://sqlite.org)
 
 A quiet little desktop todo app: today's tasks as one list you can drag into shape, or as a 2×2
-urgency-importance board that tells you what to do first. Tick things off, and everything stays in a
-local SQLite file.
+urgency-importance board that tells you what to do first — and a calendar that answers "what happens
+on which day". Tick things off, and everything stays in a local SQLite file.
 
 Written in Python on top of [cs-ui](https://github.com/icstos/cs-ui), with a five-layer MVVM
 structure where the UI never touches the database and the business rules never touch a widget.
@@ -15,8 +15,9 @@ structure where the UI never touches the database and the business rules never t
 
 ## What it does
 
-- **Today's tasks, plus a placeholder** — a left sub-menu switches between «今日任务» and
-  «后台任务»; the latter is deliberately an empty page for now.
+- **Three sections** — the left sub-menu switches between «今日任务», «日历» and «后台任务»; the
+  last one is deliberately an empty page for now, while the first two are two ways to read the same
+  tasks: a list, and a month.
 - **Importance × urgency, not a single priority** — two dimensions of two steps each (important or
   not, urgent or not) cross into the Eisenhower quadrants, and each quadrant is named after what you
   should do: **立即做** (do now), **计划做** (schedule), **委托做** (delegate), **稍后做** (later).
@@ -36,6 +37,18 @@ structure where the UI never touches the database and the business rules never t
   parent finishes its open subtasks too; deleting a parent takes its subtasks with it (the confirm
   dialog says how many first). A subtask cannot host subtasks — two levels read fine, deeper ones
   stop being legible in a single card.
+- **The calendar: a month's shape and each day's work on one screen** — the whole content area is
+  one month grid, Monday first, always six weeks. Every cell lays that day out as a rough agenda:
+  small task chips in time order, **time first, title after, background for state** (green for done
+  with a strikethrough, the quadrant colour for open). What does not fit collapses into «+N 更多».
+  Entries are placed by their anchor: **finished work sits at the moment it was finished**, **open
+  work sits on its due date** with a rough hour by urgency (do-now 09:00, delegate 10:30, schedule
+  14:00, later 16:00), drifting 30 minutes apart inside a slot — the position is “roughly when”, not
+  a schedule. Click any chip for the **detail dialog** (quadrant, category, due, created and
+  finished times, parent and subtask progress, labels, notes) and tick it complete or jump to edit;
+  click «+N 更多» or the empty part of a cell for that day's full hour-by-hour agenda. How many
+  chips a cell holds comes from the cell's measured height, so shrinking the window never clips a
+  task. Tasks with neither a due date nor a finish belong to no day; the header says how many.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
   category to work. Coming from a parent, the form opens with a read-only «父任务» row on top.
@@ -90,7 +103,8 @@ Everything stays local; nothing leaves your machine.
 |---|---|
 | `Ctrl+N` | Open the new-task dialog |
 | `Ctrl+F` | Focus the search field |
-| `Esc` | Step back one layer: close the form → close the delete confirm → clear the search |
+| `Esc` | Step back one layer: close the form → close the delete confirm → close the task detail
+  → clear the search |
 
 Shift combinations are left alone on purpose, so the app does not fight a host shell's global
 search when it is embedded.
@@ -98,14 +112,16 @@ search when it is embedded.
 ## Where the data lives
 
 One table, `tasks`, mapped by SQLModel: `id`, `title`, `importance`, `urgency`, `category`,
-`status`, `labels`, `note`, `due_date`, `sort_order`, `created_at`, `updated_at` — the last two are
-timezone-aware UTC. The quadrant takes no column of its own: it is computed from `importance` ×
-`urgency`.
+`status`, `labels`, `note`, `due_date`, `parent_id`, `sort_order`, `created_at`, `updated_at`,
+`completed_at` — every timestamp is timezone-aware UTC. The quadrant takes no column of its own: it
+is computed from `importance` × `urgency`.
 
 `due_date` is a plain calendar date, not a timestamp: "when is this due" is a local-calendar
 question, and storing it as a moment would slip a day across time zones. `created_at` is filled in
 by the model when a task is first saved; editing a task never touches it and only refreshes
-`updated_at`.
+`updated_at`. `completed_at` is stamped exactly once, at the moment a task really becomes done — the
+calendar needs it to put "this was finished on that day" back where it belongs; `updated_at` would
+move the finish date every time you edit a title.
 
 `initialize()` is idempotent: it creates the table on first run, and when it opens an older file it
 adds the missing `sort_order` / `labels` / `due_date` / `importance` / `urgency` columns. The manual
@@ -154,7 +170,7 @@ python scripts/check_architecture.py
 
 This is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
 high layers import only ports, that nothing does a dynamic import, that only `view/` touches `ui`,
-and that every function is fully annotated. Currently: **5 layers / 37 modules, all green.**
+and that every function is fully annotated. Currently: **5 layers / 41 modules, all green.**
 
 ## Small notes
 

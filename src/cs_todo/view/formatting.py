@@ -9,13 +9,44 @@ from datetime import date, datetime, timezone
 
 _WEEKDAYS: tuple[str, ...] = ("一", "二", "三", "四", "五", "六", "日")
 
-__all__ = ["format_date_label", "format_due", "format_timestamp", "format_today"]
+__all__ = [
+    "format_date_label",
+    "format_day_title",
+    "format_due",
+    "format_month_title",
+    "format_timestamp",
+    "format_today",
+    "format_weekday",
+    "is_weekend",
+]
 
 
 def format_today() -> str:
     """返回形如 ``2026/07/17 周四`` 的日期字符串。"""
     now = datetime.now()
     return f"{now.year}/{now.month:02d}/{now.day:02d} 周{_WEEKDAYS[now.weekday()]}"
+
+
+def format_month_title(first: date) -> str:
+    """月历卡片的标题：``2026年12月``。"""
+    return f"{first.year}年{first.month}月"
+
+
+def format_day_title(day: date) -> str:
+    """时间轴卡片的标题：``12月13日``；跨年时补上年份。"""
+    if day.year == date.today().year:
+        return f"{day.month}月{day.day}日"
+    return f"{day.year}年{day.month}月{day.day}日"
+
+
+def format_weekday(day: date) -> str:
+    """星期：``周日``；周末取稍重的语气交给视图上色。"""
+    return f"周{_WEEKDAYS[day.weekday()]}"
+
+
+def is_weekend(day: date) -> bool:
+    """周六 / 周日。"""
+    return day.weekday() >= 5
 
 
 def format_timestamp(moment: datetime) -> str:

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import date, datetime, timezone
 
+from cs_todo.models.agenda import day_view, month_days, shift_month, unscheduled_count
 from cs_todo.models.enums import Section, TaskStatus, ToastTone, ViewMode
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.events import Shortcut
@@ -24,10 +26,12 @@ from cs_todo.models.hierarchy import (
 from cs_todo.models.quadrant import QUADRANT_ORDER, Quadrant, levels_of
 from cs_todo.models.state import (
     AppState,
+    CalendarView,
     FormSeed,
     QuadrantGroup,
     TaskChanges,
     TaskDraft,
+    TaskDetail,
     TaskRow,
     ViewState,
 )
@@ -136,9 +140,34 @@ class TodoViewModelImpl(ViewModel[AppState]):
             deleting = self._find(state.delete_id) if state.delete_id is not None else None
             seed = state.form_seed
             seed_parent = self._find(seed.parent_id) if seed.parent_id else None
+
+            # 详情对话框的目标与它的子任务进度：和编辑表单一样，从内存快照现算，
+            # 渲染期不再打数据库。
+            detail = self._find(state.detail_id) if state.detail_id is not None else None
+            detail_parent = (
+                self._find(detail.parent_id)
+                if detail is not None and detail.parent_id is not None
+                else None
+            )
+            detail_kids = (
+                children_index(all_tasks).get(detail.id, ())
+                if detail is not None
+                else ()
+            )
             if editing is not None and editing.parent_id is not None:
                 seed_parent = self._find(editing.parent_id)
             self._view_cache = ViewState(
+                calendar=CalendarView(
+                    month=state.calendar_month,
+                    days=month_days(all_tasks, state.calendar_month),
+                    day_open=state.calendar_open,
+                    day_agenda=(
+                        day_view(all_tasks, state.calendar_open)
+                        if state.calendar_open is not None
+                        else None
+                    ),
+                    unscheduled=unscheduled_count(all_tasks),
+                ),
                 all_tasks=state.tasks,
                 visible_tasks=visible,
                 rows=rows,
@@ -164,6 +193,20 @@ class TodoViewModelImpl(ViewModel[AppState]):
                     if state.delete_id is not None
                     else 0
                 ),
+                detail=(
+                    TaskDetail(
+                        task=detail,
+                        parent=detail_parent,
+                        children=len(detail_kids),
+                        done_children=sum(
+                            1
+                            for child in detail_kids
+                            if child.status == TaskStatus.COMPLETED.value
+                        ),
+                    )
+                    if detail is not None
+                    else None
+                ),
             )
         return self._view_cache
 
@@ -188,16 +231,78 @@ class TodoViewModelImpl(ViewModel[AppState]):
 
     # ------------------------------------------------------------------ 子菜单
     def select_section(self, section: Section) -> None:
-        """切换左侧子菜单分区；切回时保持原有筛选与任务快照不变。"""
-        if section != self._state.section:
-            self._set(section=section)
-            self._flush()
+        """切换左侧子菜单分区；切回时保持原有筛选与任务快照不变。
+
+        进入日历分区时把"看哪天"复位到今天：隔天再打开，日历该停在今天，
+        而不是上次随手点过的某一天。
+        """
+        if section == self._state.section:
+            return
+        if section is Section.CALENDAR:
+            # 隔天再打开，日历该停在当月，而不是上次随手翻到的那一页
+            self._set(
+                section=section,
+                calendar_month=date.today().replace(day=1),
+                calendar_open=None,
+            )
+        else:
+            self._set(section=section, detail_id=None, calendar_open=None)
+        self._flush()
 
     def set_view_mode(self, mode: ViewMode) -> None:
         """切换今日任务的呈现方式（列表 / 四象限）。"""
         if mode is not self._state.view_mode:
             self._set(view_mode=mode)
             self._flush()
+
+    # ------------------------------------------------------------------ 日历
+    def shift_month(self, delta: int) -> None:
+        """翻月：网格换成别的月份，对话框与详情一律收起。"""
+        first = shift_month(self._state.calendar_month, delta)
+        if first == self._state.calendar_month:
+            return
+        self._set(calendar_month=first, calendar_open=None, detail_id=None)
+        self._flush()
+
+    def go_today(self) -> None:
+        """回到今天所在的月份。"""
+        first = date.today().replace(day=1)
+        if first == self._state.calendar_month:
+            return
+        self._set(calendar_month=first, calendar_open=None, detail_id=None)
+        self._flush()
+
+    def open_day(self, day: date) -> None:
+        """打开某一天的完整日程（格子只放得下几行，剩下在这里看）。"""
+        if day == self._state.calendar_open:
+            return
+        self._set(calendar_open=day, detail_id=None)
+        self._flush()
+
+    def close_day(self) -> None:
+        """关闭当天日程。"""
+        if self._state.calendar_open is None:
+            return
+        self._set(calendar_open=None)
+        self._flush()
+
+    def open_detail(self, task_id: int) -> None:
+        """打开任务详情；已在看同一条时不重绘。
+
+        从"某一天"的对话框里点进来时，把那层对话框收掉 —— 两个弹窗叠在一起，
+        用户既看不清也不敢点。
+        """
+        if self._find(task_id) is None or task_id == self._state.detail_id:
+            return
+        self._set(detail_id=task_id, calendar_open=None)
+        self._flush()
+
+    def close_detail(self) -> None:
+        """关闭任务详情。"""
+        if self._state.detail_id is None:
+            return
+        self._set(detail_id=None)
+        self._flush()
 
     # ------------------------------------------------------------------ 筛选条件
     def set_category(self, value: str) -> None:
@@ -251,7 +356,8 @@ class TodoViewModelImpl(ViewModel[AppState]):
         """打开编辑表单。"""
         if self._find(task_id) is None:
             return
-        self._set(form_open=True, editing_id=task_id, form_seed=FormSeed())
+        # 从详情里点「编辑」：详情让位给表单，不要两个对话框叠在一起
+        self._set(form_open=True, editing_id=task_id, form_seed=FormSeed(), detail_id=None)
         self._flush()
 
     def close_form(self) -> None:
@@ -371,20 +477,20 @@ class TodoViewModelImpl(ViewModel[AppState]):
             else []
         )
         touched = {task_id, *(child.id for child in followers)}
+        # 乐观更新连完成时刻一起改：日历上"哪天做完的"立刻跟着动，不必等写库回来
+        stamp = datetime.now(timezone.utc) if completing else None
         self._set(
             tasks=tuple(
-                task.model_copy(update={"status": next_status})
+                task.model_copy(update={"status": next_status, "completed_at": stamp})
                 if task.id in touched
                 else task
                 for task in self._state.tasks
             )
         )
         try:
-            self._service.toggle_status(task_id)
+            self._service.set_status(task_id, next_status)
             for child in followers:
-                self._service.update_task(
-                    child.id, TaskChanges(status=next_status)
-                )
+                self._service.set_status(child.id, next_status)
         except Exception:
             self._reload_tasks()
             self._notify("更新失败，请重试", ToastTone.ERROR)
@@ -502,6 +608,10 @@ class TodoViewModelImpl(ViewModel[AppState]):
             self.close_form()
         elif state.delete_id is not None:
             self.cancel_delete()
+        elif state.detail_id is not None:
+            self.close_detail()
+        elif state.calendar_open is not None:
+            self.close_day()
         elif state.search_query.strip():
             self.set_search_query("")
 

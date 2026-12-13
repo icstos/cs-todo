@@ -7,6 +7,9 @@
 今日任务有两种呈现方式，共用同一份筛选结果：**列表**（可拖拽排序）与**四象限看板**
 （按重要 × 紧急分格）。切换只动 ``state.view_mode``，两种视图都在同一次渲染里由
 状态决定，不做命令式的显隐切换。
+
+三个分区各有一页：今日任务（清单）、日历（按天）、后台任务（占位）。日历页自己
+带一个详情对话框，外壳只负责把状态与回调递过去。
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from cs_todo.view.design import (
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
+from cs_todo.view.calendar import CalendarPage
 from cs_todo.view.filter_bar import FilterBar
 from cs_todo.view.formatting import format_today
 from cs_todo.view.hooks import use_notices, use_shortcuts, use_vm
@@ -434,11 +438,23 @@ def App(*, vm: TodoViewModel) -> ui.Control:
         padding=ui.Padding.only(top=ui.SPACE["2"]),
     )
 
-    content = (
-        today_page
-        if state.section is Section.TODAY
-        else background_placeholder()
-    )
+    if state.section is Section.TODAY:
+        content: ui.Control = today_page
+    elif state.section is Section.CALENDAR:
+        content = CalendarPage(
+            calendar=state.calendar,
+            detail=state.detail,
+            on_shift_month=vm.shift_month,
+            on_go_today=vm.go_today,
+            on_open_day=vm.open_day,
+            on_close_day=vm.close_day,
+            on_open_task=vm.open_detail,
+            on_close_detail=vm.close_detail,
+            on_edit=vm.open_edit,
+            on_toggle=vm.toggle_task,
+        )
+    else:
+        content = background_placeholder()
     return ui.Row(
         expand=True,
         spacing=0,

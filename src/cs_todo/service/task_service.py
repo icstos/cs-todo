@@ -100,9 +100,9 @@ class TaskServiceImpl(TaskService):
                 raise InvalidTaskError(refusal)
         return self._repo.update(task_id, cleaned)
 
-    def toggle_status(self, task_id: int) -> Task | None:
-        """翻转完成态。"""
-        return self._repo.toggle_status(task_id)
+    def set_status(self, task_id: int, status: str) -> Task | None:
+        """写入完成态；完成时刻由仓储层在同一事务里维护。"""
+        return self._repo.set_status(task_id, status)
 
     def delete_task(self, task_id: int) -> bool:
         """删除任务。"""

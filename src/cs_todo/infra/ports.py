@@ -34,8 +34,8 @@ class TaskRepository(Protocol):
     def update(self, task_id: int, changes: TaskChanges) -> Task | None:
         """局部更新；任务不存在返回 ``None``。"""
 
-    def toggle_status(self, task_id: int) -> Task | None:
-        """翻转完成态（单次数据库往返）。"""
+    def set_status(self, task_id: int, status: str) -> Task | None:
+        """写入完成态，并同步维护完成时刻（单次数据库往返）。"""
 
     def delete(self, task_id: int) -> bool:
         """删除任务；任务不存在返回 ``False``。"""

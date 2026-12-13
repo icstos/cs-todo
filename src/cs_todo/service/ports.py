@@ -33,8 +33,8 @@ class TaskService(Protocol):
     def update_task(self, task_id: int, changes: TaskChanges) -> Task | None:
         """校验并局部更新任务。"""
 
-    def toggle_status(self, task_id: int) -> Task | None:
-        """翻转完成态。"""
+    def set_status(self, task_id: int, status: str) -> Task | None:
+        """写入完成态（连带完成时刻）。"""
 
     def delete_task(self, task_id: int) -> bool:
         """删除任务。"""

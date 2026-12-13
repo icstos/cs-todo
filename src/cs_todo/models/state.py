@@ -4,6 +4,8 @@
 * :class:`ViewState` —— 由服务查询能力派生出的只读投影，视图只认这一层。
 * :class:`QuadrantGroup` —— 四象限看板的一格（象限 + 该格里的任务行）。
 * :class:`TaskRow` —— 一条任务在树里的位置：层级、子任务数与完成数。
+* :class:`CalendarView` —— 日历分区的整份投影：当月每一天的简易日程、未排期计数。
+* :class:`TaskDetail` —— 详情对话框要展示的那一条（含父任务与子任务进度）。
 * :class:`FormSeed` —— 新建表单的初值：从哪一格、或哪条任务下面进来。
 * :class:`TaskDraft` / :class:`TaskChanges` —— 跨越层边界的数据载荷，避免用
   ``**kwargs`` 传业务字段导致调用点与契约漂移。
@@ -12,16 +14,19 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import TypedDict
 
-from cs_todo.models.enums import Category, Section, ViewMode
+from cs_todo.models.agenda import CalendarDay, DayCell
+from cs_todo.models.enums import Category, Section, TaskStatus, ViewMode
 from cs_todo.models.quadrant import Level, Quadrant
 from cs_todo.models.task import Task
 
 __all__ = [
     "AppState",
+    "CalendarView",
+    "TaskDetail",
     "FormSeed",
     "QuadrantGroup",
     "TaskChanges",
@@ -58,6 +63,12 @@ class AppState:
     editing_id: int | None = None
     form_seed: FormSeed = FormSeed()
     delete_id: int | None = None
+    #: 日历：正在看的月份（当月 1 号）与正在看的那一天。分开存是因为翻月不必选日，
+    #: 翻过去只是"看看那个月有什么"，选日才换右侧的时间轴。
+    calendar_month: date = field(default_factory=lambda: date.today().replace(day=1))
+    #: 正在看的那一天（点格子里的「+N 更多」或格子空白处打开）；``None`` = 没开
+    calendar_open: date | None = None
+    detail_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +109,65 @@ class QuadrantGroup:
 
 
 @dataclass(frozen=True, slots=True)
+class CalendarView:
+    """日历分区要渲染的全部内容：一个月、每一格、一句提示。
+
+    单独装成一份而不是往 :class:`ViewState` 里摊一堆字段：日历的变化（翻月、开某天）
+    与清单的筛选毫不相干，分开之后刷新时也只重算这一小块。
+    """
+
+    month: date
+    """当月 1 号；月历网格从它推出。"""
+
+    days: tuple[DayCell, ...]
+    """当月有内容的每一天（只含有内容的，空的日期格不占一份数据）。"""
+
+    day_open: date | None
+    """正在用对话框查看的那一天。"""
+
+    day_agenda: CalendarDay | None
+    """那一天按整点摊开的样子 —— 格子里只放得下几行，对话框里给全部。"""
+
+    unscheduled: int
+    """没截止日也没做完的任务数：不在日历上，页脚提示一句。"""
+
+    def cell_of(self, day: date) -> DayCell | None:
+        """某一天的内容；没有内容返回 ``None``。
+
+        42 个格子的线性查找在这里是划算的：数据量小到不值得为它建字典。
+        """
+        return next((cell for cell in self.days if cell.day == day), None)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskDetail:
+    """详情对话框的一份快照：一条任务 + 它在树里的上下文。
+
+    只读：对话框里的每个动作都交回视图模型（编辑 / 勾选 / 关闭），视图不据此改数据。
+    """
+
+    task: Task
+    parent: Task | None = None
+    children: int = 0
+    done_children: int = 0
+
+    @property
+    def is_subtask(self) -> bool:
+        """是不是挂在别的任务下面。"""
+        return self.parent is not None
+
+    @property
+    def has_children(self) -> bool:
+        """有没有子任务。"""
+        return self.children > 0
+
+    @property
+    def is_done(self) -> bool:
+        """是否已完成。"""
+        return self.task.status == TaskStatus.COMPLETED.value
+
+
+@dataclass(frozen=True, slots=True)
 class ViewState:
     """视图可直接渲染的派生状态（由 ViewModel 计算并缓存）。"""
 
@@ -122,6 +192,8 @@ class ViewState:
     delete_id: int | None
     delete_target: Task | None
     delete_subtasks: int
+    calendar: CalendarView
+    detail: TaskDetail | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +217,6 @@ class TaskChanges(TypedDict, total=False):
     importance: str
     urgency: str
     category: str
-    status: str
     labels: str
     note: str
     sort_order: int

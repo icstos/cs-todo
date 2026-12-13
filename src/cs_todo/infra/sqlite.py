@@ -2,7 +2,7 @@
 
 数据库位置与迁移前的 ``<项目根>/cs_todo.db`` 完全一致 —— 迁移不触碰用户数据。
 ``initialize()`` 同时负责历史库补列（``sort_order`` / ``labels`` / ``due_date`` /
-``importance`` / ``urgency`` / ``parent_id``）与排序回填。
+``importance`` / ``urgency`` / ``parent_id`` / ``completed_at``）与排序回填。
 """
 from __future__ import annotations
 
@@ -83,6 +83,14 @@ class SqliteTaskRepository(TaskRepository):
             if "parent_id" not in columns:
                 # 老任务都是独立任务：整列为 NULL，层级从零开始建
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN parent_id INTEGER")
+            if "completed_at" not in columns:
+                # 完成时刻是新列：已完成的旧任务拿 ``updated_at`` 顶上（那是当时
+                # 唯一可信的线索），之后新完成的都写真实时刻。只补一次，之后不再覆盖。
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN completed_at DATETIME")
+                conn.exec_driver_sql(
+                    "UPDATE tasks SET completed_at = updated_at "
+                    "WHERE status = 'completed' AND completed_at IS NULL"
+                )
 
             first_split = "importance" not in columns
             if first_split:
@@ -176,6 +184,7 @@ class SqliteTaskRepository(TaskRepository):
                     continue
                 # 允许改成 None 的只有两个"清空有意义"的字段：截止日（不限期）、
                 # 父任务（提升为独立任务）。其余字段的 None 一律当作"没改"。
+                # 完成态不走这里 —— 它要连带 ``completed_at``，见 :meth:`set_status`。
                 if value is None and key not in _NULLABLE:
                     continue
                 setattr(task, key, value)
@@ -185,18 +194,24 @@ class SqliteTaskRepository(TaskRepository):
             session.refresh(task)
             return task
 
-    def toggle_status(self, task_id: int) -> Task | None:
-        """翻转完成态。"""
+    def set_status(self, task_id: int, status: str) -> Task | None:
+        """写入完成态，并同步维护 ``completed_at``。
+
+        完成时刻只在**真正完成的那一刻**发生一次：已经是完成态再写一次完成，
+        不会把时间刷新成"刚刚"（日历里的绿色条目就不该无故往前跳）。
+        """
         with _session_scope() as session:
             task = session.get(Task, task_id)
             if task is None:
                 return None
-            task.status = (
-                TaskStatus.COMPLETED.value
-                if task.status == TaskStatus.PENDING.value
-                else TaskStatus.PENDING.value
-            )
-            task.updated_at = datetime.now(timezone.utc)
+            now = datetime.now(timezone.utc)
+            if status == TaskStatus.COMPLETED.value:
+                if task.completed_at is None:
+                    task.completed_at = now
+            else:
+                task.completed_at = None
+            task.status = status
+            task.updated_at = now
             session.add(task)
             # 不能在这里 refresh()：它会用库里的旧值覆盖刚改的 status，
             # 而提交发生在 session_scope 退出时 —— 结果就是勾选永远不落库。

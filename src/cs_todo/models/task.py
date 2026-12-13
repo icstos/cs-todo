@@ -11,6 +11,9 @@
 "只能是两层""不能成为自己的后代"这类规矩由 :mod:`cs_todo.models.hierarchy` 判定，
 表结构只负责把这一列存下来。
 
+完成时刻单独存 ``completed_at``，而不是复用 ``updated_at``：日历要按"这件事是哪天做完的"
+归位，编辑一次标题就把时间挪走的话，历史就看不出原样了。
+
 截止日是**纯日期**（``date``，不带时分秒）：待办的"什么时候到期"按用户本地的
 日历日算，存成时间戳反而会在跨时区时错开一天。
 """
@@ -55,6 +58,9 @@ class Task(SQLModel, table=True):
     )
     created_at: datetime = Field(default_factory=_utc_now, index=True)
     updated_at: datetime = Field(default_factory=_utc_now)
+    #: 完成时刻（UTC）；未完成为 ``None``。日历靠它把"做完的事"放回它发生的那一天 ——
+    #: 用 ``updated_at`` 代替会出错：改个标题就把完成时间挪到今天了。
+    completed_at: Optional[datetime] = Field(default=None)
 
     @property
     def quadrant(self) -> Quadrant:

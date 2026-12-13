@@ -1,6 +1,14 @@
 """模型层统一出口。只重导出数据结构与常量，不重导出任何行为实现。"""
 from __future__ import annotations
 
+from cs_todo.models.agenda import (
+    AgendaEntry,
+    AgendaRow,
+    CalendarDay,
+    DayCell,
+    EntryKind,
+    month_weeks,
+)
 from cs_todo.models.constants import (
     CATEGORY_LABEL,
     IMPORTANCE_LABEL,
@@ -32,6 +40,7 @@ from cs_todo.models.hierarchy import (
 )
 from cs_todo.models.state import (
     AppState,
+    CalendarView,
     FormSeed,
     QuadrantGroup,
     TaskChanges,
@@ -42,14 +51,21 @@ from cs_todo.models.state import (
 from cs_todo.models.task import Task
 
 __all__ = [
+    "AgendaEntry",
+    "AgendaRow",
     "AppState",
     "CATEGORY_LABEL",
+    "CalendarDay",
+    "CalendarView",
     "Category",
+    "DayCell",
+    "EntryKind",
     "FilterStatus",
     "FormSeed",
     "IMPORTANCE_LABEL",
     "InvalidTaskError",
     "Level",
+    "month_weeks",
     "Notice",
     "QUADRANT_HINT",
     "QUADRANT_LABEL",
