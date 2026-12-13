@@ -54,22 +54,30 @@ class SqliteTaskRepository(TaskRepository):
 
     @staticmethod
     def _migrate_legacy_columns() -> None:
-        """老库补 ``sort_order`` / ``labels``，并按创建时间回填排序。"""
+        """老库补 ``sort_order`` / ``labels`` / ``due_date``，只在补了 ``sort_order`` 时回填顺序。
+
+        回填只跟着 ``sort_order`` 走：那时所有行都是默认值 0，没有任何顺序可丢。
+        补 ``labels`` / ``due_date`` 时**不动**顺序 —— 用户拖出来的排列是数据的一部分，
+        每次升级都被重排成“最新创建在最前”，拖拽排序就白做了。
+        """
         with _engine.connect() as conn:
             columns = [row[1] for row in conn.exec_driver_sql("PRAGMA table_info(tasks)")]
-            altered = False
-            if "sort_order" not in columns:
+            needs_backfill = "sort_order" not in columns
+            if needs_backfill:
                 conn.exec_driver_sql(
                     "ALTER TABLE tasks ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"
                 )
-                altered = True
             if "labels" not in columns:
                 conn.exec_driver_sql(
                     "ALTER TABLE tasks ADD COLUMN labels TEXT NOT NULL DEFAULT ''"
                 )
-                altered = True
-            if altered:
-                conn.commit()
+            if "due_date" not in columns:
+                # 截止日可以没有：旧任务保持 NULL，界面就不画徽标
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN due_date DATE")
+            conn.commit()
+
+        if not needs_backfill:
+            return
 
         with _session_scope() as session:
             rows = session.exec(select(Task).order_by(Task.created_at.desc())).all()
@@ -100,6 +108,7 @@ class SqliteTaskRepository(TaskRepository):
                 category=draft.category,
                 note=draft.note,
                 labels=draft.labels,
+                due_date=draft.due_date,
                 sort_order=sort_order,
             )
             session.add(task)
@@ -114,8 +123,12 @@ class SqliteTaskRepository(TaskRepository):
             if task is None:
                 return None
             for key, value in changes.items():
-                if hasattr(task, key) and value is not None:
-                    setattr(task, key, value)
+                if not hasattr(task, key):
+                    continue
+                # 只有截止日允许改成 None（清空 = 不限期）；其余字段的 None 一律当作"没改"
+                if value is None and key != "due_date":
+                    continue
+                setattr(task, key, value)
             task.updated_at = datetime.now(timezone.utc)
             session.add(task)
             session.commit()

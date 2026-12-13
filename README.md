@@ -20,6 +20,10 @@ structure where the UI never touches the database and the business rules never t
   labels, and a free-text note shown as the second line of each row.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); priority defaults to medium, category to work.
+- **A due date, and when it was created** — pick a due date from the calendar in the dialog. The row
+  then reads «逾期 2 天» / «今天截止» / «明天截止» or just the date, in the tone that fits; completed
+  tasks stop shouting and simply show the date. Creation time is written automatically and shown
+  read-only when you edit a task.
 - **Tick to finish** — completed rows go grey with a strikethrough, and the ring in the header shows
   both the percentage and the absolute `done/total`.
 - **Drag to reorder** — the order you leave behind is the order that is saved.
@@ -72,11 +76,16 @@ search when it is embedded.
 ## Where the data lives
 
 One table, `tasks`, mapped by SQLModel: `id`, `title`, `priority`, `category`, `status`, `labels`,
-`note`, `sort_order`, `created_at`, `updated_at` — the last two are timezone-aware UTC.
+`note`, `due_date`, `sort_order`, `created_at`, `updated_at` — the last two are timezone-aware UTC.
+
+`due_date` is a plain calendar date, not a timestamp: "when is this due" is a local-calendar
+question, and storing it as a moment would slip a day across time zones. `created_at` is filled in
+by the model when a task is first saved; editing a task never touches it and only refreshes
+`updated_at`.
 
 `initialize()` is idempotent: it creates the table on first run, and when it opens an older file it
-adds the missing `sort_order` / `labels` columns and backfills the manual order from newest to
-oldest. New tasks land at the top of the list.
+adds the missing `sort_order` / `labels` / `due_date` columns and backfills the manual order from
+newest to oldest. New tasks land at the top of the list.
 
 ## Project layout
 

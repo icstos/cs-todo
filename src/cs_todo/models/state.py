@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import TypedDict
 
 from cs_todo.models.enums import Category, Priority, Section
@@ -64,6 +65,7 @@ class TaskDraft:
     category: str = Category.WORK.value
     note: str = ""
     labels: str = ""
+    due_date: date | None = None
 
 
 class TaskChanges(TypedDict, total=False):
@@ -76,3 +78,4 @@ class TaskChanges(TypedDict, total=False):
     labels: str
     note: str
     sort_order: int
+    due_date: date | None

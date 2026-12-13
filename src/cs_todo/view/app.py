@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 
 import ui
 
@@ -120,6 +121,11 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             field = form_registry.get(key)
             return str(getattr(field, "value", "") or "").strip()
 
+        def read_due(key: str) -> date | None:
+            """截止日是纯日期对象；没选或点清除后是 ``None``。"""
+            value = getattr(form_registry.get(key), "value", None)
+            return value if isinstance(value, date) else None
+
         vm.save_form(
             TaskDraft(
                 title=read_text("title"),
@@ -127,6 +133,7 @@ def App(*, vm: TodoViewModel) -> ui.Control:
                 category=str(form_registry.get("category", Category.WORK.value)),
                 note=read_text("note"),
                 labels=read_text("labels"),
+                due_date=read_due("due"),
             )
         )
 

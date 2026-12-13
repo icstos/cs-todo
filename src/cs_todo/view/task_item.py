@@ -15,12 +15,15 @@ from cs_todo.models.task import Task
 from cs_todo.view.design import (
     CATEGORY_COLOR,
     CATEGORY_ICON,
+    DUE_COLOR,
+    DUE_ICON,
     PRIORITY_COLOR,
     SUCCESS_TEXT,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )
+from cs_todo.view.formatting import format_due
 
 __all__ = ["TaskItem"]
 
@@ -124,6 +127,7 @@ def TaskItem(
                 category_color,
                 icon=CATEGORY_ICON[task.category],
             ),
+            *([_due_badge(task)] if task.due_date else []),
             *(
                 [
                     ui.Row(
@@ -163,12 +167,33 @@ def TaskItem(
     )
 
 
+def _due_badge(task: Task) -> ui.Control:
+    """截止日徽标：文案说"今天截止 / 逾期 2 天"，悬停给出完整日期。
+
+    语气只影响颜色与图标；已完成的任务一律转成 muted —— 已经做完的事再喊
+    "逾期"只是噪音。
+    """
+    due = task.due_date
+    assert due is not None  # 调用点已判过空，这里只为类型收窄
+    done = task.status == TaskStatus.COMPLETED.value
+    text, tone = format_due(due, done=done)
+    return _badge(
+        text,
+        # 已完成不喊逾期：语气一律回到 plain（次级文字）；这里不用 TEXT_MUTED，
+        # 它是叠了透明度的角色值，再套一层 8% 底色会变脏
+        DUE_COLOR["plain"] if done else DUE_COLOR[tone],
+        icon=DUE_ICON[tone],
+        tooltip=f"截止 {due.year}年{due.month}月{due.day}日",
+    )
+
+
 def _badge(
     text: str,
     color: str,
     *,
     icon: str | None = None,
     pill: bool = False,
+    tooltip: str | None = None,
 ) -> ui.Control:
     """行内角标：淡底 + 同色文字，pill 形态用于用户自定义标签。"""
     content: ui.Control
@@ -189,6 +214,7 @@ def _badge(
         padding=ui.Padding.symmetric(vertical=2, horizontal=6),
         border_radius=ui.RADIUS["full"] if pill else ui.RADIUS["sm"],
         bgcolor=ui.Colors.with_opacity(0.08, color),
+        tooltip=tooltip,
     )
 
 

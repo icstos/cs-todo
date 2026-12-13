@@ -22,6 +22,8 @@ __all__ = [
     "BRAND_PRIMARY",
     "CATEGORY_COLOR",
     "CATEGORY_ICON",
+    "DUE_COLOR",
+    "DUE_ICON",
     "SIDEBAR_HEADER_PADDING",
     "SIDEBAR_ROW_PADDING",
     "SIDEBAR_SELECTED_BAR",
@@ -103,6 +105,21 @@ CATEGORY_ICON: dict[str, str] = {
         if hasattr(ui.Icons, "HOME_OUTLINED")
         else ui.Icons.HOME
     ),
+}
+
+#: 截止日徽标：逾期是"要抓紧"，用 danger 文字档；今天 / 明天是提醒，用 warning；
+#: 其余日期只是信息，走次级文字。语气词由 ``view.formatting.format_due`` 给。
+DUE_COLOR: dict[str, str] = {
+    "overdue": ui.semantic_text("danger"),
+    "today": ui.semantic_text("warning"),
+    "soon": ui.semantic_text("warning"),
+    "plain": TEXT_SECONDARY,
+}
+DUE_ICON: dict[str, str] = {
+    "overdue": ui.Icons.ERROR_OUTLINE,
+    "today": ui.Icons.TODAY,
+    "soon": ui.Icons.EVENT_OUTLINED,
+    "plain": ui.Icons.EVENT_OUTLINED,
 }
 
 

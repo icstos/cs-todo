@@ -155,6 +155,8 @@ class TodoViewModelImpl(ViewModel[AppState]):
                     "category": draft.category,
                     "note": draft.note,
                     "labels": draft.labels,
+                    # 传 None 是合法值（= 清空截止日），仓储层对此单独放行
+                    "due_date": draft.due_date,
                 }
                 self._service.update_task(editing_id, changes)
                 message = "任务已更新"

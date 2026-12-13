@@ -65,6 +65,7 @@ class TaskServiceImpl(TaskService):
             category=draft.category or Category.WORK.value,
             note=draft.note.strip(),
             labels=draft.labels.strip(),
+            due_date=draft.due_date,
         )
         if not cleaned.title:
             raise InvalidTaskError("任务标题不能为空")

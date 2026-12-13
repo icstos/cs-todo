@@ -2,10 +2,13 @@
 
 ``Task`` 仍由 SQLModel 直接映射 SQLite；字段、索引、长度限制与迁移前保持一致。
 时间字段带时区 —— SQLAlchemy 2 会拒绝 naive 的 ``datetime.utcnow()``。
+
+截止日是**纯日期**（``date``，不带时分秒）：待办的"什么时候到期"按用户本地的
+日历日算，存成时间戳反而会在跨时区时错开一天。
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from sqlmodel import Field, SQLModel
@@ -33,5 +36,6 @@ class Task(SQLModel, table=True):
     labels: str = Field(default="", max_length=1000, index=True)
     note: str = Field(default="", max_length=2000)
     sort_order: int = Field(default=0, index=True)
+    due_date: Optional[date] = Field(default=None)  # 截止日；None = 不限期
     created_at: datetime = Field(default_factory=_utc_now, index=True)
     updated_at: datetime = Field(default_factory=_utc_now)
