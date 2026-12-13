@@ -212,6 +212,7 @@ def TaskForm(
     form: FormRegistry,
     *,
     seed: Quadrant | None = None,
+    parent: Task | None = None,
 ) -> ui.Control:
     """任务表单。调用方用 ``key`` 区分新建 / 编辑，从而重置内部输入状态。
 
@@ -219,6 +220,7 @@ def TaskForm(
         task: 编辑目标；``None`` 表示新建。
         form: 取值登记表，保存按钮从这里读最新值。
         seed: 新建时的象限初值 —— 从四象限卡片点「+」进来，落在那一格。
+        parent: 父任务 —— 从某行的「＋」进来时，新任务是它的子任务。
     """
     title = ui.use_ref(lambda: TextBuffer(task.title if task else "")).current
     labels = ui.use_ref(lambda: TextBuffer(task.labels if task else "")).current
@@ -228,8 +230,14 @@ def TaskForm(
     due, set_due = ui.use_state(task.due_date if task else None)
     picker_open, set_picker_open = ui.use_state(False)
 
+    # 初值优先级：编辑取自己 → 从卡片进来看那一格 → 从某行进来看父任务 → 默认。
+    # 子任务默认跟着父任务的象限走，省得"挂上去之后又跳到别的格"。
     default_importance, default_urgency = (
-        levels_of(seed) if seed is not None else (DEFAULT_IMPORTANCE, DEFAULT_URGENCY)
+        levels_of(seed)
+        if seed is not None
+        else (parent.importance, parent.urgency)
+        if parent is not None
+        else (DEFAULT_IMPORTANCE, DEFAULT_URGENCY)
     )
     importance, set_importance = ui.use_state(
         task.importance if task else default_importance
@@ -283,6 +291,18 @@ def TaskForm(
     )
 
     rows: list[ui.Control] = [
+        *(
+            [
+                _row(
+                    "父任务",
+                    # 只读一行而不是另做样式：它和下面的字段左边缘对齐，
+                    # "这条挂在谁下面"就写在表单最上面
+                    _text_field(TextBuffer(parent.title), "", disabled=True),
+                )
+            ]
+            if parent is not None
+            else []
+        ),
         _row(
             "任务标题",
             _text_field(title, "例如：完成季度汇报草稿"),

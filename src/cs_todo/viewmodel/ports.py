@@ -52,7 +52,11 @@ class TodoViewModel(Protocol):
 
     def toggle_focus(self) -> None: ...
 
-    def open_add(self, quadrant: Quadrant | None = None) -> None: ...
+    def open_add(
+        self,
+        quadrant: Quadrant | None = None,
+        parent_id: int | None = None,
+    ) -> None: ...
 
     def open_edit(self, task_id: int) -> None: ...
 
@@ -68,12 +72,12 @@ class TodoViewModel(Protocol):
 
     def toggle_task(self, task_id: int) -> None: ...
 
-    def reorder(self, old_index: int, new_index: int) -> None: ...
-
-    def move_task(
+    def place_task(
         self,
         task_id: int,
-        quadrant: Quadrant,
+        *,
+        quadrant: Quadrant | None = None,
+        parent_id: int | None = None,
         before_id: int | None = None,
     ) -> None: ...
 

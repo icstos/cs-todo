@@ -14,61 +14,91 @@ from dataclasses import replace
 from cs_todo.models.enums import Section, TaskStatus, ToastTone, ViewMode
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.events import Shortcut
+from cs_todo.models.hierarchy import (
+    arrange,
+    children_index,
+    include_children,
+    nest_refusal,
+    placement_index,
+)
 from cs_todo.models.quadrant import QUADRANT_ORDER, Quadrant, levels_of
 from cs_todo.models.state import (
     AppState,
+    FormSeed,
     QuadrantGroup,
     TaskChanges,
     TaskDraft,
+    TaskRow,
     ViewState,
 )
 from cs_todo.models.task import Task
 from cs_todo.service.ports import TaskService
 from cs_todo.viewmodel.base import ViewModel
 
-__all__ = ["TodoViewModelImpl", "drop_index", "group_quadrants"]
+__all__ = ["TodoViewModelImpl", "build_rows", "group_quadrants"]
 
 
-def group_quadrants(tasks: Sequence[Task]) -> tuple[QuadrantGroup, ...]:
-    """把任务分进四个象限，未完成在前、同组内保持拖拽顺序。
+def build_rows(
+    visible: Sequence[Task],
+    all_tasks: Sequence[Task],
+) -> tuple[TaskRow, ...]:
+    """把筛选后的任务排成展示行：父任务后面紧跟子任务。
 
-    纯函数：不碰服务、不碰 UI，脱离会话即可断言。稳定的按键排序保证
-    "同一象限里的相对顺序"与列表视图完全一致，用户切来切去不会看到两种排法。
+    子任务进度按**全部**任务算（不是滤镜后的那批）：父任务上写的"1/3"要是随筛选
+    忽多忽少，用户就不知道该信哪一个。纯函数，脱离会话即可断言。
     """
-    buckets: dict[Quadrant, list[Task]] = {quadrant: [] for quadrant in QUADRANT_ORDER}
-    for task in tasks:
-        buckets[task.quadrant].append(task)
-    return tuple(
-        QuadrantGroup(
-            quadrant,
-            tuple(sorted(buckets[quadrant], key=_completed_last)),
+    present = {task.id for task in visible}
+    kids = children_index(all_tasks)
+    rows: list[TaskRow] = []
+    for task in arrange(visible):
+        children = kids.get(task.id, ())
+        rows.append(
+            TaskRow(
+                task=task,
+                # 父任务被筛掉时按顶级处理：不缩进、也不假装它还有父级
+                depth=1 if task.parent_id in present else 0,
+                children=len(children),
+                done_children=sum(
+                    1
+                    for child in children
+                    if child.status == TaskStatus.COMPLETED.value
+                ),
+            )
         )
+    return tuple(rows)
+
+
+def group_quadrants(rows: Sequence[TaskRow]) -> tuple[QuadrantGroup, ...]:
+    """把展示行分进四个象限。
+
+    子任务跟着父任务走（同一个象限、紧挨着），所以"这一格有几条"数的就是行数；
+    已完成的沉到格底，但**整块搬**：父任务与它的子任务一起，不会把树拆散。
+    """
+    quadrant_of: dict[int, Quadrant] = {}
+    for row in rows:
+        parent = quadrant_of.get(row.task.parent_id) if row.task.parent_id else None
+        quadrant_of[row.task.id] = parent or row.task.quadrant
+
+    grouped: dict[Quadrant, list[TaskRow]] = {}
+    for quadrant in QUADRANT_ORDER:
+        blocks: list[list[TaskRow]] = []
+        for row in rows:
+            if quadrant_of[row.task.id] is not quadrant:
+                continue
+            if row.depth == 0:
+                blocks.append([row])
+            elif blocks:
+                blocks[-1].append(row)
+            else:
+                blocks.append([row])
+        # 完成的任务沉底；list.sort 稳定，其余顺序原样保留
+        blocks.sort(key=lambda block: block[0].task.status == TaskStatus.COMPLETED.value)
+        grouped[quadrant] = [row for block in blocks for row in block]
+
+    return tuple(
+        QuadrantGroup(quadrant, tuple(grouped[quadrant]))
         for quadrant in QUADRANT_ORDER
     )
-
-
-def drop_index(
-    ordered: Sequence[Task],
-    quadrant: Quadrant,
-    before_id: int | None,
-) -> int:
-    """算出被拖动任务在新顺序里的落点下标。
-
-    ``before_id`` 是"插到这一条前面"的锚点（落在某一行上）；为 ``None`` 表示
-    "落到这一格末尾"（落在卡片空白处）—— 那时跟在该象限最后一条之后；这一格
-    空着就放到最前。纯函数，脱离会话即可断言。
-    """
-    if before_id is not None:
-        for index, task in enumerate(ordered):
-            if task.id == before_id:
-                return index
-    members = [index for index, task in enumerate(ordered) if task.quadrant is quadrant]
-    return members[-1] + 1 if members else 0
-
-
-def _completed_last(task: Task) -> bool:
-    """已完成排到后面：眼睛先看到还欠着的事。"""
-    return task.status == TaskStatus.COMPLETED.value
 
 
 class TodoViewModelImpl(ViewModel[AppState]):
@@ -86,24 +116,33 @@ class TodoViewModelImpl(ViewModel[AppState]):
         if self._view_cache is None:
             state = self._state
             all_tasks = list(state.tasks)
-            visible = tuple(
-                self._service.filter_tasks(
-                    all_tasks,
-                    category=state.category,
-                    status=state.status,
-                    focus_mode=state.focus_mode,
-                    search_query=state.search_query,
-                )
+            visible = include_children(
+                tuple(
+                    self._service.filter_tasks(
+                        all_tasks,
+                        category=state.category,
+                        status=state.status,
+                        focus_mode=state.focus_mode,
+                        search_query=state.search_query,
+                    )
+                ),
+                all_tasks,
             )
             completed, total = self._service.task_stats(all_tasks)
+            rows = build_rows(visible, all_tasks)
             editing = (
                 self._find(state.editing_id) if state.editing_id is not None else None
             )
             deleting = self._find(state.delete_id) if state.delete_id is not None else None
+            seed = state.form_seed
+            seed_parent = self._find(seed.parent_id) if seed.parent_id else None
+            if editing is not None and editing.parent_id is not None:
+                seed_parent = self._find(editing.parent_id)
             self._view_cache = ViewState(
                 all_tasks=state.tasks,
                 visible_tasks=visible,
-                quadrants=group_quadrants(visible),
+                rows=rows,
+                quadrants=group_quadrants(rows),
                 section=state.section,
                 view_mode=state.view_mode,
                 completed=completed,
@@ -116,9 +155,15 @@ class TodoViewModelImpl(ViewModel[AppState]):
                 form_open=state.form_open,
                 editing_id=state.editing_id,
                 editing_task=editing,
-                form_seed=state.form_seed,
+                form_seed=seed,
+                form_parent=seed_parent,
                 delete_id=state.delete_id,
                 delete_target=deleting,
+                delete_subtasks=(
+                    len(children_index(all_tasks).get(state.delete_id, ()))
+                    if state.delete_id is not None
+                    else 0
+                ),
             )
         return self._view_cache
 
@@ -184,23 +229,36 @@ class TodoViewModelImpl(ViewModel[AppState]):
         self._flush()
 
     # ------------------------------------------------------------------ 表单
-    def open_add(self, quadrant: Quadrant | None = None) -> None:
-        """打开新建表单；从四象限看板进来时带上那一格的维度作为初值。"""
-        self._set(form_open=True, editing_id=None, form_seed=quadrant)
+    def open_add(
+        self,
+        quadrant: Quadrant | None = None,
+        parent_id: int | None = None,
+    ) -> None:
+        """打开新建表单。
+
+        Args:
+            quadrant: 从四象限卡片「+」进来时带上那一格的维度当初值。
+            parent_id: 从某条的「＋」进来时，新任务直接成为它的子任务。
+        """
+        self._set(
+            form_open=True,
+            editing_id=None,
+            form_seed=FormSeed(quadrant=quadrant, parent_id=parent_id),
+        )
         self._flush()
 
     def open_edit(self, task_id: int) -> None:
         """打开编辑表单。"""
         if self._find(task_id) is None:
             return
-        self._set(form_open=True, editing_id=task_id, form_seed=None)
+        self._set(form_open=True, editing_id=task_id, form_seed=FormSeed())
         self._flush()
 
     def close_form(self) -> None:
         """关闭表单并清除编辑目标。"""
         if not self._state.form_open and self._state.editing_id is None:
             return
-        self._set(form_open=False, editing_id=None, form_seed=None)
+        self._set(form_open=False, editing_id=None, form_seed=FormSeed())
         self._flush()
 
     def save_form(self, draft: TaskDraft) -> None:
@@ -221,10 +279,13 @@ class TodoViewModelImpl(ViewModel[AppState]):
                 self._service.update_task(editing_id, changes)
                 message = "任务已更新"
             else:
-                self._service.create_task(draft)
-                message = "任务已创建"
-        except InvalidTaskError:
-            self._notify("请填写任务标题", ToastTone.INFO)
+                self._service.create_task(
+                    replace(draft, parent_id=self._state.form_seed.parent_id)
+                )
+                message = "子任务已创建" if self._state.form_seed.parent_id else "任务已创建"
+        except InvalidTaskError as error:
+            # 领域错误自带一句人话（空标题 / 子任务层级），直接播出去
+            self._notify(str(error) or "请填写任务标题", ToastTone.INFO)
             self._flush()
             return
         except Exception:
@@ -234,7 +295,7 @@ class TodoViewModelImpl(ViewModel[AppState]):
 
         self._notify(message, ToastTone.SUCCESS)
         self._state = replace(
-            self._state, form_open=False, editing_id=None, form_seed=None
+            self._state, form_open=False, editing_id=None, form_seed=FormSeed()
         )
         self._reload_tasks()
         self._flush()
@@ -253,9 +314,12 @@ class TodoViewModelImpl(ViewModel[AppState]):
         if task_id is None:
             return
         removed = self._find(task_id)
+        doomed = {task_id} | {
+            task.id for task in self._state.tasks if task.parent_id == task_id
+        }
         self._state = replace(
             self._state,
-            tasks=tuple(task for task in self._state.tasks if task.id != task_id),
+            tasks=tuple(task for task in self._state.tasks if task.id not in doomed),
             delete_id=None,
         )
         try:
@@ -282,7 +346,12 @@ class TodoViewModelImpl(ViewModel[AppState]):
 
     # ------------------------------------------------------------------ 列表操作
     def toggle_task(self, task_id: int) -> None:
-        """翻转完成态：乐观更新，失败回滚。"""
+        """翻转完成态：乐观更新，失败回滚。
+
+        勾上一条父任务时，它下面还没做完的子任务一并勾上 —— 父任务写着"完成了"、
+        子任务还亮着待办，是自相矛盾的状态。反过来取消勾选只影响它自己：
+        "重开一件已归档的事"是更小的动作，不该顺带把子任务全部翻回来。
+        """
         target = self._find(task_id)
         if target is None:
             return
@@ -291,102 +360,135 @@ class TodoViewModelImpl(ViewModel[AppState]):
             if target.status == TaskStatus.PENDING.value
             else TaskStatus.PENDING.value
         )
+        completing = next_status == TaskStatus.COMPLETED.value
+        followers = (
+            [
+                child
+                for child in children_index(self._state.tasks).get(task_id, [])
+                if completing and child.status != next_status
+            ]
+            if target.parent_id is None and completing
+            else []
+        )
+        touched = {task_id, *(child.id for child in followers)}
         self._set(
             tasks=tuple(
                 task.model_copy(update={"status": next_status})
-                if task.id == task_id
+                if task.id in touched
                 else task
                 for task in self._state.tasks
             )
         )
         try:
             self._service.toggle_status(task_id)
+            for child in followers:
+                self._service.update_task(
+                    child.id, TaskChanges(status=next_status)
+                )
         except Exception:
             self._reload_tasks()
             self._notify("更新失败，请重试", ToastTone.ERROR)
         self._flush()
 
-    def reorder(self, old_index: int, new_index: int) -> None:
-        """拖拽排序：把"可见区的新顺序"映射回完整列表后持久化。"""
-        visible = list(self.view.visible_tasks)
-        if (
-            old_index == new_index
-            or old_index < 0
-            or new_index < 0
-            or old_index >= len(visible)
-            or new_index >= len(visible)
-        ):
-            return
-
-        moved = visible.pop(old_index)
-        visible.insert(new_index, moved)
-
-        full = sorted(self._state.tasks, key=lambda task: task.sort_order)
-        visible_ids = {task.id for task in visible}
-        visible_slots = [
-            index for index, task in enumerate(full) if task.id in visible_ids
-        ]
-        merged = list(full)
-        for slot, task in zip(visible_slots, visible):
-            merged[slot] = task
-
-        self._set(
-            tasks=tuple(
-                task.model_copy(update={"sort_order": index})
-                for index, task in enumerate(merged)
-            )
-        )
-        try:
-            self._service.reorder_tasks([task.id for task in merged])
-        except Exception:
-            self._reload_tasks()
-            self._notify("排序保存失败，请重试", ToastTone.ERROR)
-        self._flush()
-
-    def move_task(
+    def place_task(
         self,
         task_id: int,
-        quadrant: Quadrant,
+        *,
+        quadrant: Quadrant | None = None,
+        parent_id: int | None = None,
         before_id: int | None = None,
     ) -> None:
-        """拖放落位：既改象限（重要度 / 紧急度），也改它在这一格里的位置。
+        """拖放落位：改父任务、改象限、改顺序，一次写完。
 
-        只移动被拖的那一条 —— 其余任务的相对次序原样不动，所以列表视图与看板
-        里"同一批任务的先后"始终对得上。落点判定交给 :func:`drop_index`。
+        三个参数正好对应三种手势，视图不必自己算任何东西：
+
+        * ``parent_id`` —— 落到某一条身上：成为它的子任务（``None`` = 独立任务）；
+        * ``before_id`` —— 落到某一条的上沿：插到它前面，和它同级；
+        * ``quadrant`` —— 落到某一格的空白处：换到这一格（``None`` = 保持现在这一格）。
+
+        只有被拖的那一条（以及它跟随移动的子任务）会变，其余任务相对次序原样不动，
+        所以列表视图和四象限里"同一批任务的先后"始终对得上。
         """
         task = self._find(task_id)
         if task is None:
             return
+        refusal = nest_refusal(self._state.tasks, task_id, parent_id)
+        if refusal is not None:
+            self._notify(refusal, ToastTone.INFO)
+            self._flush()
+            return
+
+        parent = self._find(parent_id) if parent_id is not None else None
+        target_quadrant = quadrant or (parent.quadrant if parent else task.quadrant)
+        importance, urgency = levels_of(target_quadrant)
 
         ordered = sorted(self._state.tasks, key=lambda item: item.sort_order)
         rest = [item for item in ordered if item.id != task_id]
-        index = drop_index(rest, quadrant, before_id)
-        importance, urgency = levels_of(quadrant)
+        index = placement_index(
+            rest,
+            quadrant=target_quadrant,
+            parent_id=parent_id,
+            before_id=before_id,
+        )
         moved = task.model_copy(
             update={
+                "parent_id": parent_id,
                 "importance": importance.value,
                 "urgency": urgency.value,
             }
         )
         merged = [*rest[:index], moved, *rest[index:]]
-        if merged == ordered:
-            return  # 原地落回、维度没变：什么都不用写
 
-        self._set(
-            tasks=tuple(
-                item.model_copy(update={"sort_order": position})
-                for position, item in enumerate(merged)
-            )
+        # 父任务换格时，挂在它下面的子任务一起换 —— 否则库里的维度和界面上的位置
+        # 会渐渐对不上，等哪天把它提升成独立任务就"跳"到别的格去了。
+        followers = (
+            children_index(self._state.tasks).get(task_id, [])
+            if parent_id is None
+            else []
         )
+        follower_ids = {child.id for child in followers}
+
+        def updated(item: Task) -> Task:
+            if item.id == task_id:
+                return moved
+            if item.id in follower_ids:
+                return item.model_copy(
+                    update={
+                        "importance": importance.value,
+                        "urgency": urgency.value,
+                    }
+                )
+            return item
+
+        new_tasks = tuple(
+            updated(item).model_copy(update={"sort_order": position})
+            for position, item in enumerate(merged)
+        )
+        if new_tasks == self._state.tasks:
+            return  # 原地落回、什么都没变：不写库
+
+        self._set(tasks=new_tasks)
         try:
             self._service.update_task(
                 task_id,
                 TaskChanges(
+                    parent_id=parent_id,
                     importance=importance.value,
                     urgency=urgency.value,
                 ),
             )
+            for child in followers:
+                self._service.update_task(
+                    child.id,
+                    TaskChanges(
+                        importance=importance.value,
+                        urgency=urgency.value,
+                    ),
+                )
             self._service.reorder_tasks([item.id for item in merged])
+        except InvalidTaskError as error:
+            self._reload_tasks()
+            self._notify(str(error) or "移动失败", ToastTone.INFO)
         except Exception:
             self._reload_tasks()
             self._notify("移动失败，请重试", ToastTone.ERROR)

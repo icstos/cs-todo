@@ -2,7 +2,7 @@
 
 数据库位置与迁移前的 ``<项目根>/cs_todo.db`` 完全一致 —— 迁移不触碰用户数据。
 ``initialize()`` 同时负责历史库补列（``sort_order`` / ``labels`` / ``due_date`` /
-``importance`` / ``urgency``）与排序回填。
+``importance`` / ``urgency`` / ``parent_id``）与排序回填。
 """
 from __future__ import annotations
 
@@ -20,6 +20,9 @@ from cs_todo.models.state import TaskChanges, TaskDraft
 from cs_todo.models.task import Task
 
 __all__ = ["DB_PATH", "SqliteTaskRepository"]
+
+#: 允许被显式改成 ``None`` 的列：截止日（不限期）与父任务（独立任务）。
+_NULLABLE = frozenset({"due_date", "parent_id"})
 
 #: 与迁移前相同：项目根目录下的 cs_todo.db；路径由 _paths 统一出口解析。
 DB_PATH: Path = database_path()
@@ -77,6 +80,9 @@ class SqliteTaskRepository(TaskRepository):
             if "due_date" not in columns:
                 # 截止日可以没有：旧任务保持 NULL，界面就不画徽标
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN due_date DATE")
+            if "parent_id" not in columns:
+                # 老任务都是独立任务：整列为 NULL，层级从零开始建
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN parent_id INTEGER")
 
             first_split = "importance" not in columns
             if first_split:
@@ -111,6 +117,9 @@ class SqliteTaskRepository(TaskRepository):
             )
             conn.exec_driver_sql(
                 "CREATE INDEX IF NOT EXISTS ix_tasks_urgency ON tasks (urgency)"
+            )
+            conn.exec_driver_sql(
+                "CREATE INDEX IF NOT EXISTS ix_tasks_parent_id ON tasks (parent_id)"
             )
             conn.commit()
 
@@ -148,6 +157,7 @@ class SqliteTaskRepository(TaskRepository):
                 note=draft.note,
                 labels=draft.labels,
                 due_date=draft.due_date,
+                parent_id=draft.parent_id,
                 sort_order=sort_order,
             )
             session.add(task)
@@ -164,8 +174,9 @@ class SqliteTaskRepository(TaskRepository):
             for key, value in changes.items():
                 if not hasattr(task, key):
                     continue
-                # 只有截止日允许改成 None（清空 = 不限期）；其余字段的 None 一律当作"没改"
-                if value is None and key != "due_date":
+                # 允许改成 None 的只有两个"清空有意义"的字段：截止日（不限期）、
+                # 父任务（提升为独立任务）。其余字段的 None 一律当作"没改"。
+                if value is None and key not in _NULLABLE:
                     continue
                 setattr(task, key, value)
             task.updated_at = datetime.now(timezone.utc)
@@ -192,11 +203,16 @@ class SqliteTaskRepository(TaskRepository):
             return task
 
     def delete(self, task_id: int) -> bool:
-        """删除任务。"""
+        """删除任务；它下面的子任务一并删除（同一个事务）。
+
+        一次事务而不是"先删子再删父"两次往返：中途失败不会留下没有父任务的孤儿。
+        """
         with _session_scope() as session:
             task = session.get(Task, task_id)
             if task is None:
                 return False
+            for child in session.exec(select(Task).where(Task.parent_id == task_id)).all():
+                session.delete(child)
             session.delete(task)
             return True
 

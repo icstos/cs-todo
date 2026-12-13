@@ -28,12 +28,13 @@ from cs_todo.view.filter_bar import FilterBar
 from cs_todo.view.formatting import format_today
 from cs_todo.view.hooks import use_notices, use_shortcuts, use_vm
 from cs_todo.view.progress import CompletionRing
+from cs_todo.view.dragdrop import DRAG_GROUP, DropIntent, dragged_task_id
 from cs_todo.view.quadrants import QuadrantBoard
 from cs_todo.view.search_bar import SearchBar
 from cs_todo.view.segments import SegmentedChoice
 from cs_todo.view.sidebar import Sidebar
 from cs_todo.view.task_form import FormRegistry, TaskForm
-from cs_todo.view.task_item import TaskItem
+from cs_todo.view.task_item import TaskRowItem
 from cs_todo.viewmodel.ports import TodoViewModel
 
 __all__ = ["App", "background_placeholder", "view_switch"]
@@ -160,10 +161,27 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             )
         )
 
-    def handle_reorder(event: ui.OnReorderEvent) -> None:
-        if event.old_index is None or event.new_index is None:
+    def add_child(task_id: int) -> None:
+        """在某条任务下面新建子任务：表单会带出父任务与它的象限。"""
+        vm.open_add(parent_id=task_id)
+
+    def handle_drop(task_id: int, intent: DropIntent, target_id: int) -> None:
+        """列表里落在一行上：上沿是排序，其余是收成子任务。"""
+        target = next(
+            (row.task for row in state.rows if row.task.id == target_id), None
+        )
+        if target is None:
             return
-        vm.reorder(event.old_index, event.new_index)
+        if intent is DropIntent.NEST:
+            vm.place_task(task_id, parent_id=target_id)
+        else:
+            vm.place_task(task_id, parent_id=target.parent_id, before_id=target_id)
+
+    def handle_drop_at_end(event: ui.DragTargetEvent) -> None:
+        """落在列表下方空白处：放下它 —— 独立任务，排到最后。"""
+        task_id = dragged_task_id(event)
+        if task_id is not None:
+            vm.place_task(task_id)
 
     # ---------------------------------------------------------------- 对话框
     # use_dialog 必须在每次渲染都调用；用 None 表达"当前不展示"。
@@ -172,11 +190,22 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             modal=True,
             # 矮窗口（最小 560 高）里表单比可视区高：让内容自己滚，标题与操作区留在原位。
             scrollable=True,
-            title="新建任务" if state.editing_id is None else "编辑任务",
+            title=(
+                (
+                    "新建子任务"
+                    if state.form_parent is not None
+                    else "新建任务"
+                )
+                if state.editing_id is None
+                else "编辑子任务"
+                if state.form_parent is not None
+                else "编辑任务"
+            ),
             content=TaskForm(
                 task=state.editing_task,
                 form=form_registry,
-                seed=state.form_seed,
+                seed=state.form_seed.quadrant,
+                parent=state.form_parent,
                 key=f"task-form-{state.editing_id or 'new'}",
             ),
             actions=[
@@ -198,7 +227,13 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             modal=True,
             title="删除任务",
             msg=(
-                f"确定删除「{state.delete_target.title}」吗？此操作不可撤销。"
+                f"确定删除「{state.delete_target.title}」"
+                + (
+                    f"及其 {state.delete_subtasks} 条子任务吗？子任务会一起删除，"
+                    "且不可撤销。"
+                    if state.delete_subtasks
+                    else "吗？此操作不可撤销。"
+                )
                 if state.delete_target
                 else "确定删除此任务吗？"
             ),
@@ -219,24 +254,32 @@ def App(*, vm: TodoViewModel) -> ui.Control:
 
     # ---------------------------------------------------------------- 列表 / 看板
     def task_list() -> ui.Control:
-        return ui.ReorderableListView(
-            controls=[
-                TaskItem(
-                    key=f"task-{task.id}",
-                    task=task,
-                    on_toggle=vm.toggle_task,
-                    on_edit=vm.open_edit,
-                    on_delete=vm.request_delete,
-                )
-                for task in state.visible_tasks
-            ],
+        return ui.Container(
             expand=True,
-            spacing=ui.SPACE["2"],
-            padding=ui.Padding.symmetric(
-                horizontal=ui.SPACE["6"], vertical=ui.SPACE["2"]
+            content=ui.DragTarget(
+                # 行之外的空白：拖到那里就是"放下它，成为独立任务并排到最后"
+                group=DRAG_GROUP,
+                on_accept=handle_drop_at_end,
+                content=ui.ListView(
+                    controls=[
+                        TaskRowItem(
+                            row=row,
+                            on_toggle=vm.toggle_task,
+                            on_edit=vm.open_edit,
+                            on_delete=vm.request_delete,
+                            on_add_child=add_child,
+                            on_promote=lambda task_id: vm.place_task(task_id),
+                            on_drop=handle_drop,
+                        )
+                        for row in state.rows
+                    ],
+                    expand=True,
+                    spacing=ui.SPACE["1"] + 2,
+                    padding=ui.Padding.symmetric(
+                        horizontal=ui.SPACE["6"], vertical=ui.SPACE["2"]
+                    ),
+                ),
             ),
-            show_default_drag_handles=False,
-            on_reorder=handle_reorder,
         )
 
     def quadrant_board() -> ui.Control:
@@ -246,7 +289,8 @@ def App(*, vm: TodoViewModel) -> ui.Control:
                 on_toggle=vm.toggle_task,
                 on_edit=vm.open_edit,
                 on_add=vm.open_add,
-                on_move=vm.move_task,
+                on_add_child=add_child,
+                on_place=vm.place_task,
             ),
             expand=True,
             padding=ui.Padding.symmetric(
@@ -280,17 +324,16 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             weight=ui.FontWeight.W_600 if state.focus_mode else ui.FontWeight.W_400,
         ),
     ]
-    if state.view_mode is ViewMode.QUADRANT:
-        meta.extend(
-            [
-                ui.Text("·", size=ui.FONT_SIZE["small"], color=ui.Colors.OUTLINE_VARIANT),
-                ui.Text(
-                    "拖动任务可换象限",
-                    size=ui.FONT_SIZE["small"],
-                    color=TEXT_SECONDARY,
-                ),
-            ]
-        )
+    meta.extend(
+        [
+            ui.Text("·", size=ui.FONT_SIZE["small"], color=ui.Colors.OUTLINE_VARIANT),
+            ui.Text(
+                "拖动任务：上沿排序，身上收为子任务",
+                size=ui.FONT_SIZE["small"],
+                color=TEXT_SECONDARY,
+            ),
+        ]
+    )
     if state.search_query.strip():
         meta.extend(
             [

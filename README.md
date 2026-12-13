@@ -31,17 +31,24 @@ structure where the UI never touches the database and the business rules never t
   quadrant. While dragging, the row you picked leaves an equal-height placeholder (the list never
   jumps), the pointer carries a titled chip in the quadrant's colour, and both the target card and
   the insertion line light up — you know where it will land before you let go.
+- **Subtasks, one level deep** — the «↳» at the start of a row creates a task underneath it. A
+  parent carries a «1/3» progress chip, and its subtasks sit indented with a «↳» handle. Ticking a
+  parent finishes its open subtasks too; deleting a parent takes its subtasks with it (the confirm
+  dialog says how many first). A subtask cannot host subtasks — two levels read fine, deeper ones
+  stop being legible in a single card.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
-  category to work.
+  category to work. Coming from a parent, the form opens with a read-only «父任务» row on top.
 - **A due date, and when it was created** — pick a due date from the calendar in the dialog. The row
   then reads «逾期 2 天» / «今天截止» / «明天截止» or just the date, in the tone that fits; completed
   tasks stop shouting and simply show the date. Creation time is written automatically and shown
   read-only when you edit a task.
 - **Tick to finish** — completed rows go grey with a strikethrough, and the ring in the header shows
   both the percentage and the absolute `done/total`.
-- **Drag to reorder** — drag in the list to sort, drag in the board to change quadrant; the order
-  you leave behind is the order that is saved.
+- **Drag by the handle** — grab the handle at the start of a row: drop it on a row's **top edge**
+  to place it right above, on a row's **body** to make it that row's subtask, on empty space to set
+  it free and send it last. In the board you can cross quadrants on the way. Only the handle drags,
+  so clicking a button inside a row is never mistaken for a drag.
 - **Search that matches what you see** — title, note, labels, and the very category, importance,
   urgency and quadrant words printed on the row, so nothing is visible yet unsearchable.
 - **Filters and Focus mode** — filter by category and status; Focus mode narrows things to

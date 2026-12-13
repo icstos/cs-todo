@@ -17,6 +17,7 @@ from cs_todo.models.constants import (
 )
 from cs_todo.models.enums import Category, FilterStatus, TaskStatus
 from cs_todo.models.errors import InvalidTaskError
+from cs_todo.models.hierarchy import nest_refusal, parent_refusal
 from cs_todo.models.quadrant import Level, Quadrant
 from cs_todo.models.state import TaskChanges, TaskDraft
 from cs_todo.models.task import Task
@@ -74,9 +75,14 @@ class TaskServiceImpl(TaskService):
             note=draft.note.strip(),
             labels=draft.labels.strip(),
             due_date=draft.due_date,
+            parent_id=draft.parent_id,
         )
         if not cleaned.title:
             raise InvalidTaskError("任务标题不能为空")
+        # 子任务只能挂一层：挂在子任务下面的请求在这里就被挡住，界面照常给一句人话。
+        refusal = parent_refusal(self._repo.list(), cleaned.parent_id)
+        if refusal is not None:
+            raise InvalidTaskError(refusal)
         return self._repo.create(cleaned)
 
     def update_task(self, task_id: int, changes: TaskChanges) -> Task | None:
@@ -88,6 +94,10 @@ class TaskServiceImpl(TaskService):
                 cleaned[key] = value.strip()  # type: ignore[literal-required]
         if "title" in cleaned and not cleaned["title"]:
             raise InvalidTaskError("任务标题不能为空")
+        if "parent_id" in cleaned:
+            refusal = nest_refusal(self._repo.list(), task_id, cleaned["parent_id"])
+            if refusal is not None:
+                raise InvalidTaskError(refusal)
         return self._repo.update(task_id, cleaned)
 
     def toggle_status(self, task_id: int) -> Task | None:

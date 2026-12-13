@@ -7,6 +7,10 @@
 :class:`~cs_todo.models.quadrant.Level`）；象限不落库，由 :attr:`Task.quadrant`
 现算，避免"象限和字段对不上"的脏数据。
 
+层级只存一个 ``parent_id``：``None`` 是独立任务，否则挂在一条**顶级**任务下面。
+"只能是两层""不能成为自己的后代"这类规矩由 :mod:`cs_todo.models.hierarchy` 判定，
+表结构只负责把这一列存下来。
+
 截止日是**纯日期**（``date``，不带时分秒）：待办的"什么时候到期"按用户本地的
 日历日算，存成时间戳反而会在跨时区时错开一天。
 """
@@ -43,6 +47,12 @@ class Task(SQLModel, table=True):
     note: str = Field(default="", max_length=2000)
     sort_order: int = Field(default=0, index=True)
     due_date: Optional[date] = Field(default=None)  # 截止日；None = 不限期
+    #: 父任务 id；``None`` = 独立任务。自引用外键，删除父任务时由仓储层连带清理。
+    parent_id: Optional[int] = Field(
+        default=None,
+        foreign_key="tasks.id",
+        index=True,
+    )
     created_at: datetime = Field(default_factory=_utc_now, index=True)
     updated_at: datetime = Field(default_factory=_utc_now)
 

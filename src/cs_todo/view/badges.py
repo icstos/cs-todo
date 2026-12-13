@@ -26,7 +26,13 @@ from cs_todo.view.design import (
 )
 from cs_todo.view.formatting import format_due
 
-__all__ = ["badge", "category_badge", "due_badge", "quadrant_badge"]
+__all__ = [
+    "badge",
+    "category_badge",
+    "due_badge",
+    "progress_badge",
+    "quadrant_badge",
+]
 
 
 def badge(
@@ -81,6 +87,24 @@ def quadrant_badge(task: Task) -> ui.Control:
         TEXT_SECONDARY if done else QUADRANT_COLOR[quadrant],
         icon=QUADRANT_ICON[quadrant],
         tooltip=QUADRANT_HINT[quadrant],
+    )
+
+
+def progress_badge(done: int, total: int, color: str) -> ui.Control:
+    """子任务进度角标：``1/3``，悬停说清是哪一边的数。
+
+    父任务一眼要能看出"这摊子还剩多少"；把它放在标题旁边，而不是塞进行末的
+    一堆角标里 —— 它说的是这一条任务自己，不是它的分类或期限。
+    """
+    return badge(
+        f"{done}/{total}",
+        color,
+        icon=(
+            ui.Icons.CHECK_CIRCLE_OUTLINE
+            if done == total
+            else ui.Icons.SUBDIRECTORY_ARROW_RIGHT
+        ),
+        tooltip=f"{total} 条子任务，已完成 {done} 条",
     )
 
 
