@@ -44,6 +44,11 @@ structure where the UI never touches the database and the business rules never t
   lays that day out as a rough agenda — small chips in time order, **time first, title after,
   background for state** (green for done with a strikethrough, the quadrant colour for open); what
   does not fit collapses into «+N 更多».
+  **Lunar dates**: a small lunar label sits next to the day number — the day name (初二 / 廿九) most
+  days, the month name on the first of a lunar month (正月 / 冬月 / 腊月), and the festival name
+  itself (春节, 元宵, 端午, 中秋, 重阳, 腊八, 除夕 …) in the brand colour. Tooltips and the day
+  dialog spell it out («农历冬月初五»). The conversion reads the standard 1900–2100 lunar table
+  locally; outside that range the line is simply omitted rather than guessed.
   **Week**: the title reads «2026年12月的第2周» (a week spanning two months belongs to the month of
   its Thursday), seven columns Monday to Sunday, each a day's timeline — one small card per entry
   (time + title), a header line counting what is left and what is done, and today's column tinted.
@@ -179,7 +184,7 @@ python scripts/check_architecture.py
 
 This is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
 high layers import only ports, that nothing does a dynamic import, that only `view/` touches `ui`,
-and that every function is fully annotated. Currently: **5 layers / 41 modules, all green.**
+and that every function is fully annotated. Currently: **5 layers / 42 modules, all green.**
 
 ## Small notes
 

@@ -38,6 +38,7 @@ from cs_todo.models.constants import (
     QUADRANT_TRAIT,
 )
 from cs_todo.models.enums import CalendarMode
+from cs_todo.models.lunar import lunar_label, lunar_of, lunar_text
 from cs_todo.models.quadrant import Quadrant
 from cs_todo.models.state import CalendarView, TaskDetail
 from cs_todo.view.badges import badge
@@ -103,6 +104,22 @@ _CHIP_H: int = 18
 _CHIP_GAP: int = 2
 #: 日期数字那一行的高度（含它与任务行之间的空隙）。
 _NUMBER_H: int = 18
+
+
+def _lunar_color(day: date, *, today: bool) -> str:
+    """农历那一行小字的颜色：节日用主色，今天用次级字，其余用弱化字。
+
+    今天不抢主色 —— 数字圆已经是主色了，旁边再亮一次就看不清哪个是"今天"。
+    """
+    if _is_festival(day):
+        return TEXT_SECONDARY if today else ui.Colors.PRIMARY
+    return TEXT_SECONDARY if today else TEXT_MUTED
+
+
+def _is_festival(day: date) -> bool:
+    """当天是不是传统节日（春节 / 中秋 …）：是的话这行小字加重。"""
+    info = lunar_of(day)
+    return bool(info and info.festival)
 def lines_for(row_height: float) -> int:
     """一行能放几行任务：格子先量出真实高度，再决定放几条。
 
@@ -184,31 +201,31 @@ def EntryChip(entry: AgendaEntry, *, on_open: TaskHandler) -> ui.Control:
         tooltip=_entry_tooltip(entry),
         on_click=lambda _: on_open(entry.task.id or 0),
         on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
-        content=ui.Row(
-            spacing=4,
-            vertical_alignment=ui.CrossAxisAlignment.CENTER,
-            controls=[
-                ui.Text(
+        content=ui.Text(
+            # 时间与标题写在同一个 Text 里（而不是两个控件并排）：宽度不够时
+            # 省略的是**整串的尾巴**，读者先看到时间、再看标题 —— 两个控件并排的
+            # 写法在窄格子里会把标题压成 0，只剩一个时间，信息丢一半。
+            size=ui.FONT_SIZE["caption"],
+            max_lines=1,
+            no_wrap=True,
+            overflow=ui.TextOverflow.ELLIPSIS,
+            spans=[
+                ui.TextSpan(
                     entry.clock,
-                    size=ui.FONT_SIZE["caption"],
-                    weight=ui.FontWeight.W_600,
-                    color=accent if done else TEXT_SECONDARY,
-                    width=30,
-                    max_lines=1,
-                    no_wrap=True,
-                ),
-                ui.Text(
-                    entry.task.title,
-                    size=ui.FONT_SIZE["caption"],
-                    weight=ui.FontWeight.W_500,
-                    color=TEXT_MUTED if done else TEXT_PRIMARY,
-                    max_lines=1,
-                    overflow=ui.TextOverflow.ELLIPSIS,
-                    expand=True,
                     style=ui.TextStyle(
+                        weight=ui.FontWeight.W_600,
+                        color=accent if done else TEXT_SECONDARY,
+                    ),
+                ),
+                ui.TextSpan("  "),
+                ui.TextSpan(
+                    entry.task.title,
+                    style=ui.TextStyle(
+                        weight=ui.FontWeight.W_500,
+                        color=TEXT_MUTED if done else TEXT_PRIMARY,
                         decoration=(
                             ui.TextDecoration.LINE_THROUGH if done else None
-                        )
+                        ),
                     ),
                 ),
             ],
@@ -269,6 +286,8 @@ def _day_cell(
             rows.append(_more_line(hidden, ui.Colors.PRIMARY, lambda: on_open_day(day)))
 
     hint = f"{day.month}月{day.day}日"
+    if lunar := lunar_text(day):
+        hint += f" · {lunar}"
     if cell is not None:
         hint += f" · {cell.total} 项（{cell.pending} 待办 / {cell.done} 已完成）"
 
@@ -299,26 +318,44 @@ def _day_cell(
                 ui.Container(
                     height=_NUMBER_H,
                     alignment=ui.Alignment.CENTER_LEFT,
-                    content=ui.Container(
-                        width=22,
-                        height=22,
-                        bgcolor=ui.Colors.with_opacity(0.12, ui.Colors.PRIMARY)
-                        if today and in_month
-                        else None,
-                        border_radius=ui.RADIUS["full"],
-                        alignment=ui.Alignment.CENTER,
-                        content=ui.Text(
-                            str(day.day),
-                            size=ui.FONT_SIZE["small"],
-                            weight=ui.FontWeight.W_600
-                            if today
-                            else ui.FontWeight.W_500,
-                            color=(
-                                ui.Colors.PRIMARY
+                    content=ui.Row(
+                        spacing=ui.SPACE["1"],
+                        vertical_alignment=ui.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ui.Container(
+                                width=22,
+                                height=22,
+                                bgcolor=ui.Colors.with_opacity(0.12, ui.Colors.PRIMARY)
                                 if today and in_month
-                                else number_color
+                                else None,
+                                border_radius=ui.RADIUS["full"],
+                                alignment=ui.Alignment.CENTER,
+                                content=ui.Text(
+                                    str(day.day),
+                                    size=ui.FONT_SIZE["small"],
+                                    weight=ui.FontWeight.W_600
+                                    if today
+                                    else ui.FontWeight.W_500,
+                                    color=(
+                                        ui.Colors.PRIMARY
+                                        if today and in_month
+                                        else number_color
+                                    ),
+                                ),
                             ),
-                        ),
+                            # 农历：一行只有三四个字的位置，所以只给"节日 > 月名 > 日名"
+                            # 里最值钱的那一个；本月之外的格子不写，免得和灰数字抢地方。
+                            ui.Text(
+                                lunar_label(day) if in_month else "",
+                                size=ui.FONT_SIZE["caption"],
+                                weight=ui.FontWeight.W_600
+                                if in_month and _is_festival(day)
+                                else ui.FontWeight.W_400,
+                                color=_lunar_color(day, today=today),
+                                max_lines=1,
+                                overflow=ui.TextOverflow.ELLIPSIS,
+                            ),
+                        ],
                     ),
                 ),
                 *rows,
@@ -452,7 +489,19 @@ def _week_column(
                         size=ui.FONT_SIZE["caption"],
                         weight=ui.FontWeight.W_600 if is_today else ui.FontWeight.W_500,
                         color=ui.Colors.PRIMARY if is_today else TEXT_SECONDARY,
+                    ),
+                    # 农历挤在星期与日期之间：列只有一百来像素，窄了就省略农历，
+                    # 星期与日期这两个"定位信息"保留。
+                    ui.Text(
+                        f"  {lunar_label(cell.day)}",
+                        size=ui.FONT_SIZE["caption"],
+                        weight=ui.FontWeight.W_600
+                        if _is_festival(cell.day)
+                        else ui.FontWeight.W_400,
+                        color=_lunar_color(cell.day, today=is_today),
                         expand=True,
+                        max_lines=1,
+                        overflow=ui.TextOverflow.ELLIPSIS,
                     ),
                     ui.Container(
                         width=24,
@@ -602,9 +651,9 @@ def _heat_cell(
         border=ui.Border.all(1, ui.Colors.PRIMARY) if load.day == date.today() else None,
         border_radius=ui.RADIUS["xs"],
         tooltip=(
-            f"{load.day.month}月{load.day.day}日 · {load.total} 项"
-            if load.total
-            else f"{load.day.month}月{load.day.day}日 · 没有安排"
+            f"{load.day.month}月{load.day.day}日"
+            + (f" · {lunar_text(load.day)}" if lunar_text(load.day) else "")
+            + (f" · {load.total} 项" if load.total else " · 没有安排")
         ),
         on_click=lambda _: on_open_day(load.day),
     )
@@ -891,6 +940,13 @@ def DayDialog(
                         else TEXT_SECONDARY
                     ),
                 ),
+                # 农历跟在星期后面：标题行宽裕，写全一点（节日带上名字）
+                ui.Text(
+                    lunar_text(day),
+                    size=ui.FONT_SIZE["small"],
+                    weight=ui.FontWeight.W_600 if _is_festival(day) else ui.FontWeight.W_400,
+                    color=ui.Colors.PRIMARY if _is_festival(day) else TEXT_MUTED,
+                ),
                 ui.Container(expand=True),
                 badge(f"{agenda.done} 已完成", SUCCESS_TEXT, icon=ui.Icons.CHECK_CIRCLE),
                 badge(f"{agenda.pending} 待办", TEXT_SECONDARY),
@@ -902,6 +958,17 @@ def DayDialog(
 
 
 # --------------------------------------------------------------------------- 任务详情
+def _with_lunar(text: str, day: date | None) -> str:
+    """日期后面补一句农历：``2026年12月20日 · 冬月十二``。
+
+    只有公历日期时，用户还得自己算"离过年还有几周"；多三个字就省了这一步。
+    """
+    if day is None:
+        return text
+    lunar = lunar_label(day)
+    return f"{text} · {lunar}" if lunar else text
+
+
 def _meta_row(label: str, value: str) -> ui.Control:
     """详情里的一行：左边小字标签、右边正文。"""
     return ui.Row(
@@ -936,7 +1003,7 @@ def TaskDetailDialog(
     meta: list[ui.Control] = [
         _meta_row("象限", f"{QUADRANT_LABEL[quadrant]} · {QUADRANT_TRAIT[quadrant]}"),
         _meta_row("分类", CATEGORY_LABEL[task.category]),
-        _meta_row("截止", due_text),
+        _meta_row("截止", _with_lunar(due_text, task.due_date)),
     ]
     if detail.is_subtask and detail.parent is not None:
         meta.append(_meta_row("父任务", detail.parent.title))
