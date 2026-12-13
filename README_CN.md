@@ -1,0 +1,124 @@
+# cs-todo
+
+[![Python](https://img.shields.io/badge/Python-3.12%2B-green)](https://python.org)
+[![CS UI](https://img.shields.io/badge/UI-cs--ui-blue)](https://github.com/icstos/cs-ui)
+[![SQLite](https://img.shields.io/badge/存储-SQLite-lightgrey)](https://sqlite.org)
+
+一个安安静静的桌面待办清单：今天要做的事就一列，拖着排顺手，勾掉就完事，
+数据只躺在本地一个 SQLite 文件里。
+
+用 Python 写在 [cs-ui](https://github.com/icstos/cs-ui) 之上，五层 MVVM：
+界面不碰数据库，业务也不碰控件。
+
+> English version: [README.md](README.md)
+
+## 它能替你做什么
+
+- **今日任务 + 一个占位页** — 左侧子菜单在「今日任务」和「后台任务」之间切换，
+  后者目前是刻意留白的空页面。
+- **优先级、分类、标签、备注** — 高 / 中 / 低，工作 / 学习 / 生活，逗号分隔的标签，
+  备注会以小字显示在标题下面。
+- **对话框里新建和编辑** — 标题必填（空标题会被温柔拦下），优先级默认「中」、
+  分类默认「工作」。
+- **勾一下就完成** — 完成的条目变灰加删除线；右上角圆环同时给出百分比和 `已完成/总数`。
+- **拖拽排序** — 你排成什么样，关掉再打开就是什么样。
+- **搜索找得到你看见的词** — 标题、备注、标签，以及行上印着的分类名和优先级名都能搜到，
+  不会出现"看得见却搜不到"。
+- **筛选与专注模式** — 按分类、状态筛选；专注模式只留"高优先级 + 未完成"，同时锁住筛选控件。
+- **三个快捷键** — `Ctrl+N` 新建、`Ctrl+F` 搜索、`Esc` 一层一层往回退。
+- **乐观更新** — 勾选 / 删除 / 排序先改界面立即响应；万一写库失败，列表会从数据库重载，
+  并用一条轻提示告诉你发生了什么。
+- **一个品牌色，浅色主题** — `#2563EB` 是全项目唯一写在代码里的颜色，其余交给 cs-ui
+  色板引擎展开成 Material 3 角色。窗口 1024×720 打开，最小 820×560。
+
+## 环境要求
+
+- Python ≥ 3.12
+- 同一环境里能 `import ui` 的 **cs-ui** —— flet 与 flet-charts 由它带入，
+  本项目不直接依赖 flet
+- `sqlmodel`（已在 `pyproject.toml` 声明）
+
+## 跑起来
+
+```bash
+# 1）先装 cs-ui —— 程序 import 的是 ui
+pip install -e ../cs-ui        # 或发布后：uv pip install cs-ui
+
+# 2）再装本项目
+pip install -e .
+python main.py                 # 或者用命令行入口：cs-todo
+```
+
+`main.py` 是一层很薄的入口：导入前先把 `src/` 放进 `sys.path`，所以不安装也能直接
+`python main.py` 跑起来；打包后同样安全——那时包在 `<app>/src/` 下，运行时 `sys.path`
+只有 `<app>/`，这段引导正是为它留的。
+
+首次启动会在项目根目录生成 `cs_todo.db`（已被 git 忽略），任务列表从空的开始。
+数据全部留在本机，不会外传。
+
+## 快捷键
+
+| 快捷键 | 作用 |
+|---|---|
+| `Ctrl+N` | 打开新建任务对话框 |
+| `Ctrl+F` | 聚焦搜索框 |
+| `Esc` | 逐层回退：关表单 → 关删除确认 → 清空搜索 |
+
+带 `Shift` 的组合刻意不接管，这样嵌进宿主外壳时，不会和对方的全局搜索抢键盘。
+
+## 数据存在哪
+
+一张 `tasks` 表，由 SQLModel 映射：`id`、`title`、`priority`、`category`、`status`、`labels`、
+`note`、`sort_order`、`created_at`、`updated_at`，后两者是带时区的 UTC 时间。
+
+`initialize()` 可以反复调用：首次运行建表；打开老版本的库时会补上缺失的 `sort_order` /
+`labels` 列，并按创建时间从新到旧回填顺序。新建的任务总是排在最前面。
+
+## 项目结构
+
+```
+cs-todo/
+├── main.py                  # 薄入口：sys.path 引导 + run()
+├── pyproject.toml           # src 布局，命令行入口 `cs-todo`
+├── scripts/
+│   └── check_architecture.py# 分层与注解的 AST 守卫
+└── src/cs_todo/
+    ├── bootstrap.py         # 组合根：唯一装配具体实现的地方
+    ├── _paths.py            # 项目根 / 数据库 / 资源路径出口
+    ├── models/              # Task、枚举、展示文案、冻结状态、领域错误
+    ├── infra/               # TaskRepository 端口 + SQLite 实现
+    ├── service/             # TaskService 端口 + 校验、筛选、统计
+    ├── viewmodel/           # 纯 Python ViewModel + TodoViewModelImpl
+    └── view/                # cs-ui 控件、设计令牌、钩子、日期格式化
+```
+
+依赖只会朝一个方向指：
+
+```
+view ──▶ viewmodel ──▶ service ──▶ infra
+   ╲          │            │          │
+    ╲         ▼            ▼          ▼
+     ╲────────────── models ─────────┘
+```
+
+上层只认识下一层的**端口**（`infra.ports`、`service.ports`、`viewmodel.ports`），
+所以想换数据库、换一套界面，只改 `bootstrap.py` 一处就够了。视图模型持有不可变状态、
+只对外发一个回调；视图只读 `vm.view`，自己不留第二份真相。
+
+## 自检
+
+```bash
+python scripts/check_architecture.py
+```
+
+这是纯静态 AST 检查，不用启动窗口：单向依赖、上层只依赖端口、无动态导入、
+只有 `view/` 碰 `ui`、所有函数都有完整类型注解。当前结果：**5 层 / 34 个模块，全部通过。**
+
+## 几个小约定
+
+- 设计稿按浅色定义，所以主题就固定浅色——把一种感觉做完整，比做一半明暗切换更稳。
+  品牌色和窗口尺寸集中在 `src/cs_todo/view/design.py`。
+- 「后台任务」是刻意的占位页：只放一句说明，不给新建入口，空页面也不会显得像是坏了。
+- 优先级 / 分类 / 状态的展示文案在 `src/cs_todo/models/constants.py`，界面上的胶囊和搜索
+  命中用的是同一份字典，改一处两边同步，不会各自漂走。
+
