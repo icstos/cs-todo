@@ -1,7 +1,10 @@
 """可拖放的任务行：列表与四象限共用同一套手势与反馈。
 
-一条任务行是**两条投放带**的宿主（一条盖上沿、一条盖行身），而拖拽源只有行首那枚
-**手柄** —— 整行可拖会抢走行内图标的点击（实测：点删除按钮变成了"开始拖拽"）。
+一条任务行是**两条投放带**的宿主（一条盖上沿、一条盖行身），而拖拽源只有行首那块
+**左侧区域** —— 手柄图标只是它的招牌，真正能抓的是从行的左边缘起、一起算上行首
+留白的一整条竖带（含图标后的一点余量）。整行可拖会抢走行内图标的点击（实测：点
+删除按钮变成了"开始拖拽"），只认图标那 20×20 的小块又太难点：手指常常落在留白上，
+拖不起来。
 
 =============  ==================================  ==========================
 落在哪条带      行上看到的提示                      松手后
@@ -24,6 +27,9 @@
 * **插入线常占位、悬停才上色** —— 上色不改尺寸，悬停时行不会抖一下；
 * **状态挂在最小的组件上** —— 划过一行只重绘这一行，整个列表不重建；
 * **被拖走时留一个等高空位** —— 列表不塌，落点也不会因为"行没了"整体上移。
+
+抓手只是"入口"，不是按钮：空点一下那块（没有拖动）不再冒泡成"点这一行"，
+否则看板里想抓行首，手一抖就成了打开编辑框。
 """
 from __future__ import annotations
 
@@ -39,6 +45,8 @@ from cs_todo.view.design import TEXT_PRIMARY, quadrant_tint
 
 __all__ = [
     "DRAG_GROUP",
+    "DRAG_ZONE_WIDTH",
+    "HANDLE_BOX",
     "DropIntent",
     "DragRow",
     "PlaceHandler",
@@ -55,8 +63,16 @@ LINE = 2
 #: 行上沿这么高的一条带算"排到它前面"；它只占行的上边缘，不额外撑高一行。
 INSERT_BAND = 12
 
+#: 手柄图标的占位方块：行内留给它的位置，与原来的 20×20 触控框同宽。
+HANDLE_BOX = 20
+
+#: 拖拽区宽度（列表行）：行首留白 + 手柄 + 半格余量，正好在"完成圆点"的触控区
+#: 之前收住 —— 拖拽区再往右伸就会把勾选的点击一起吃掉。子任务按缩进再加宽。
+DRAG_ZONE_WIDTH = ui.SPACE["3"] + HANDLE_BOX + ui.SPACE["2"] + 2
+
 #: 拖拽时跟着指针走的标题条宽度。
 GHOST_WIDTH = 250
+
 
 type DropHandler = Callable[[int, "DropIntent", int], None]
 
@@ -101,6 +117,7 @@ def DragRow(
     ghost: ui.Control,
     handle: str,
     handle_size: int,
+    zone_width: int,
     render: Callable[[ui.Control, bool], ui.Control],
     can_host: bool,
     on_drop: DropHandler,
@@ -112,9 +129,10 @@ def DragRow(
         task_id: 这一行是谁 —— 拖出去时作为载荷，落进来时作为目标。
         color: 插入带与高亮用的颜色（列表取主色，看板取象限色）。
         ghost: 跟着指针走的标题条。
-        handle: 手柄的图标 —— 只有它能拖。
+        handle: 手柄的图标 —— 它是拖拽区的招牌，真正能抓的是整条左侧竖带。
         handle_size: 手柄图标的字号。
-        render: 行内容；参数是 (手柄, 是否"收进来"状态)，行自己决定手柄摆哪、怎么高亮。
+        zone_width: 拖拽区宽度，从行的左边缘量起（子任务把缩进算进去）。
+        render: 行内容；参数是 (手柄占位, 是否"收进来"状态)，行自己决定手柄摆哪、怎么高亮。
         can_host: 这一行能不能接子任务（只要不是子任务就行）。
         on_drop: 松手时回调 ``(被拖 id, 意图, 目标 id)``。
         on_tap: 点在上沿那条带上时也当作点这一行（交给调用方，通常是打开编辑）。
@@ -149,23 +167,48 @@ def DragRow(
     # "排到它前面"，所以线只有一处。
     line_on = insert_over or (nest_over and not can_host)
 
-    grip = ui.Draggable(
+    # 行内只放一枚看得见的手柄图标，它自己不接手势 —— 拖拽区是盖在左侧整条上的
+    # 那层透明区域（见下面的 zone）。原来用 IconButton 时命中区只有 20×20，
+    # 手指落在它旁边的行首留白上就拖不动。
+    mark = ui.Container(
+        width=HANDLE_BOX,
+        height=HANDLE_BOX,
+        alignment=ui.Alignment.CENTER,
+        content=ui.Icon(
+            handle, size=handle_size, color=ui.Colors.ON_SURFACE_VARIANT
+        ),
+    )
+
+    # 拖拽区：一块透明但**可命中**的左侧竖带，从行的左边缘铺到 zone_width，上下一路
+    # 撑满整行。外面再套一层 DragTarget，是因为这层盖住了行身那条投放带 —— 落在这块
+    # 上仍按"行身"算，不会变成死区。
+    zone = ui.DragTarget(
         group=DRAG_GROUP,
         data=str(task_id),
-        # 拖走时手柄原位留白：行不塌，落点也不会整体上移
-        content_when_dragging=ui.Container(width=20, height=20),
-        content_feedback=ghost,
-        # 手柄用 IconButton 承载：它是行内唯一"有实心命中区"的控件 ——
-        # 裸 Icon 不参与命中测试，包在 Draggable 里根本拖不动（实测）。
-        content=ui.IconButton(
-            icon=handle,
-            icon_size=handle_size,
-            icon_color=ui.Colors.ON_SURFACE_VARIANT,
-            tooltip="拖我：排顺序、收为子任务、拖到空白处变独立任务",
-            width=20,
-            height=20,
-            style=ui.ButtonStyle(padding=ui.Padding.all(0)),
-            visual_density=ui.VisualDensity.COMPACT,
+        on_will_accept=body_enter,
+        on_leave=lambda event: set_nest_over(False),
+        on_accept=body_accept,
+        content=ui.Draggable(
+            group=DRAG_GROUP,
+            data=str(task_id),
+            # 拖走时这一条透明区域留在原地（本来就看不见），行不会因此而变样
+            content_when_dragging=ui.Container(
+                width=zone_width, bgcolor=ui.Colors.TRANSPARENT
+            ),
+            content_feedback=ghost,
+            # 光秃秃的 Container 不接指针（也拖不动）；带着鼠标指针的 GestureDetector
+            # 会给这块区域挂一层实心的 MouseRegion，透明也照样能命中 —— 整条左侧竖带
+            # 因此都能抓，不再只有图标那 20×20。
+            content=ui.GestureDetector(
+                mouse_cursor=ui.MouseCursor.CLICK,
+                # 空点一下这块（没拖动）不该被当成"点这一行"：抓手不是按钮，
+                # 列表双击、看板单击都该落在行身上，而不是行首。
+                on_tap=lambda _: None,
+                content=ui.Container(
+                    width=zone_width,
+                    tooltip="拖我：排顺序、收成子任务、拖到空白处变独立任务",
+                ),
+            ),
         ),
     )
 
@@ -204,9 +247,13 @@ def DragRow(
                 on_will_accept=body_enter,
                 on_leave=lambda event: set_nest_over(False),
                 on_accept=body_accept,
-                content=render(grip, nest_over and can_host),
+                content=render(mark, nest_over and can_host),
             ),
             strip,
+            # 拖拽区放最上层：它盖到哪，悬停就显示哪一层的意思（不会出现
+            # "看到输入线、却收成子任务"这种错位）。top+bottom 同时给，
+            # 高度就跟着行自己长 —— 行带备注变高时，拖拽区也不会只剩一条。
+            ui.Container(left=0, top=0, bottom=0, width=zone_width, content=zone),
         ],
         # 上沿那条带只盖住行的上边缘，不改变行的高度
         fit=ui.StackFit.LOOSE,

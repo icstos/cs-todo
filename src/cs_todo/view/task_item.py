@@ -6,6 +6,7 @@
 
 拖拽交给 :mod:`view.dragdrop` 的 :class:`~cs_todo.view.dragdrop.DragRow`：
 拖到某条的上沿 = 排到它前面，拖到它身上 = 收成子任务，拖到底部空白 = 独立任务。
+能抓的是行首那一整条左侧区域（手柄图标 + 行首留白），不是图标那一小块。
 
 悬停只改状态、不直接改控件属性：组件树是 frozen 的，任何 ``control.update()``
 都会抛异常；状态变化触发整行重渲染才是这套范式的正确写法。
@@ -27,7 +28,7 @@ from cs_todo.view.design import (
     TEXT_SECONDARY,
     quadrant_tint,
 )
-from cs_todo.view.dragdrop import DragRow, DropIntent, task_ghost
+from cs_todo.view.dragdrop import DRAG_ZONE_WIDTH, DragRow, DropIntent, task_ghost
 
 __all__ = ["TaskRowItem"]
 
@@ -65,13 +66,13 @@ def TaskRowItem(
 
     labels = [item.strip() for item in task.labels.split(",") if item.strip()]
 
-    def body(grip: ui.Control, nesting: bool) -> ui.Control:
-        """行内容；``grip`` 是行首那枚拖拽手柄，``nesting`` 为真时换成"收进来"的样子。"""
+    def body(handle_view: ui.Control, nesting: bool) -> ui.Control:
+        """行内容；``handle_view`` 是行首那枚手柄图标，``nesting`` 为真时换成"收进来"的样子。"""
         return ui.GestureDetector(
             content=ui.Container(
                 content=ui.Row(
                     controls=[
-                        grip,
+                        handle_view,
                         ui.IconButton(
                             icon=(
                                 ui.Icons.CHECK_CIRCLE
@@ -223,6 +224,9 @@ def TaskRowItem(
             else ui.Icons.DRAG_INDICATOR
         ),
         handle_size=ui.ICON_SIZE["md"],
+        # 拖拽区从行的左边缘起算：子任务多出来的那段缩进属于"行首留白"，
+        # 也算在里面，手指落在缩进上一样能拖。
+        zone_width=DRAG_ZONE_WIDTH + (SUBTASK_INDENT if row.is_subtask else 0),
         render=body,
         # 只有"子任务"不能当父级；已经有子任务的父任务照样能再收一个
         can_host=not row.is_subtask,

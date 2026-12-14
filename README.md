@@ -72,10 +72,11 @@ structure where the UI never touches the database and the business rules never t
   read-only when you edit a task.
 - **Tick to finish** — completed rows go grey with a strikethrough, and the ring in the header shows
   both the percentage and the absolute `done/total`.
-- **Drag by the handle** — grab the handle at the start of a row: drop it on a row's **top edge**
-  to place it right above, on a row's **body** to make it that row's subtask, on empty space to set
-  it free and send it last. In the board you can cross quadrants on the way. Only the handle drags,
-  so clicking a button inside a row is never mistaken for a drag.
+- **Drag by the row's left edge** — the grip at the start of a row is the hint, but the whole
+  strip to its left is grabbable, padding included: drop on a row's **top edge** to place it right
+  above, on a row's **body** to make it that row's subtask, on empty space to set it free and send
+  it last. In the board you can cross quadrants on the way. Only that left strip drags, so clicking
+  a button inside a row is never mistaken for a drag.
 - **Search that matches what you see** — title, note, labels, and the very category, importance,
   urgency and quadrant words printed on the row, so nothing is visible yet unsearchable.
 - **Filters and Focus mode** — filter by category and status; Focus mode narrows things to
@@ -198,4 +199,8 @@ and that every function is fully annotated. Currently: **5 layers / 42 modules, 
 - The quadrant colors are not decorative: red (do now), blue (schedule), orange (delegate), grey
   (later). Blue is the brand color rather than a warning tone because "important, not urgent" is
   where long-term value lives.
+- Type comes from cs-ui and is never re-declared here: the bundled Alibaba PuHuiTi (with a system
+  fallback chain) is applied once through the theme, and every text style cs-ui hands to Flutter
+  carries the family with it — a `TextStyle` replaces the inherited one rather than merging, so a
+  style that only sets size would silently drop back to the platform font.
 

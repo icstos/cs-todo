@@ -57,6 +57,7 @@ from cs_todo.view.design import (
     quadrant_tint,
 )
 from cs_todo.view.dragdrop import (
+    HANDLE_BOX,
     DragRow,
     DropIntent,
     PlaceHandler,
@@ -81,6 +82,10 @@ _ROW_HEIGHT = 30
 
 #: 子任务的缩进：一粒图标那么宽，读得出"它属于上面那条"。
 _SUBTASK_INDENT = 18
+
+#: 拖拽区宽度：格子里的行首留白只有 6，右边缘紧接着就是"完成圆点" —— 拖拽区也
+#: 到圆点前为止，多伸一点就会把勾选的点击吃掉。子任务按缩进再加宽。
+_DRAG_ZONE = 6 + HANDLE_BOX + 6
 
 type TaskHandler = Callable[[int], None]
 type AddHandler = Callable[[Quadrant], None]
@@ -386,7 +391,7 @@ def QuadrantRow(
         if value != hovered:
             set_hovered(value)
 
-    def body(grip: ui.Control, nesting: bool) -> ui.Control:
+    def body(handle_view: ui.Control, nesting: bool) -> ui.Control:
         return ui.Container(
             height=_ROW_HEIGHT,
             padding=ui.Padding.only(
@@ -412,7 +417,7 @@ def QuadrantRow(
             ink=True,
             content=ui.Row(
                 controls=[
-                    grip,
+                    handle_view,
                     ui.IconButton(
                         icon=(
                             ui.Icons.CHECK_CIRCLE
@@ -508,6 +513,7 @@ def QuadrantRow(
             else ui.Icons.DRAG_INDICATOR
         ),
         handle_size=ui.ICON_SIZE["sm"],
+        zone_width=_DRAG_ZONE + (_SUBTASK_INDENT if row.is_subtask else 0),
         render=body,
         can_host=not row.is_subtask,
         on_drop=on_drop,
