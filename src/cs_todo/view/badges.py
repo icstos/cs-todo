@@ -24,7 +24,7 @@ from cs_todo.view.design import (
     QUADRANT_ICON,
     TEXT_SECONDARY,
 )
-from cs_todo.view.formatting import format_due
+from cs_todo.view.formatting import format_datetime_label, format_due
 
 __all__ = [
     "badge",
@@ -109,20 +109,20 @@ def progress_badge(done: int, total: int, color: str) -> ui.Control:
 
 
 def due_badge(task: Task) -> ui.Control:
-    """截止日角标：文案说"今天截止 / 逾期 2 天"，悬停给出完整日期。
+    """截止时间角标：文案说"今天 18:00 截止 / 逾期 2 小时"，悬停给出完整日期与时刻。
 
     语气只影响颜色与图标；已完成的任务一律转成 muted —— 已经做完的事再喊
-    "逾期"只是噪音。
+    "逾期"只是噪音。只定日期的全天任务文案与升级前逐字一致。
     """
     due = task.due_date
     assert due is not None  # 调用点已判过空，这里只为类型收窄
     done = task.status == TaskStatus.COMPLETED.value
-    text, tone = format_due(due, done=done)
+    text, tone = format_due(due, task.due_time, done=done)
     return badge(
         text,
         # 已完成不喊逾期：语气一律回到 plain（次级文字）；这里不用 TEXT_MUTED，
         # 它是叠了透明度的角色值，再套一层 8% 底色会变脏
         DUE_COLOR["plain"] if done else DUE_COLOR[tone],
         icon=DUE_ICON[tone],
-        tooltip=f"截止 {due.year}年{due.month}月{due.day}日",
+        tooltip=f"截止 {format_datetime_label(due, task.due_time)}",
     )

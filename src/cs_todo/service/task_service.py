@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import date, time
 
 from cs_todo.infra.ports import TaskRepository
 from cs_todo.models.constants import (
@@ -15,6 +16,7 @@ from cs_todo.models.constants import (
     QUADRANT_LABEL,
     URGENCY_LABEL,
 )
+from cs_todo.models.due import minute_floor
 from cs_todo.models.enums import Category, FilterStatus, TaskStatus
 from cs_todo.models.errors import InvalidTaskError
 from cs_todo.models.hierarchy import nest_refusal, parent_refusal
@@ -26,6 +28,20 @@ from cs_todo.service.ports import TaskService
 __all__ = ["TaskServiceImpl"]
 
 _TEXT_FIELDS = ("title", "note", "labels")
+
+
+def _cleaned_due(
+    due_date: date | None, due_time: time | None
+) -> tuple[date | None, time | None]:
+    """规整截止时间的两个字段，守住不变量：
+
+    * 时刻只保留到分钟（秒与微秒清零）—— 写入契约就是“至分钟级”；
+    * 没有日期就没有时刻：``due_date`` 为空时 ``due_time`` 一律归 ``None``。
+    """
+    if due_date is None:
+        return None, None
+    return due_date, minute_floor(due_time)
+
 
 
 def _matches_search(task: Task, query: str) -> bool:
@@ -67,6 +83,7 @@ class TaskServiceImpl(TaskService):
 
     def create_task(self, draft: TaskDraft) -> Task:
         """校验并新建任务。"""
+        due_date, due_time = _cleaned_due(draft.due_date, draft.due_time)
         cleaned = TaskDraft(
             title=draft.title.strip(),
             importance=draft.importance or Level.HIGH.value,
@@ -74,7 +91,8 @@ class TaskServiceImpl(TaskService):
             category=draft.category or Category.WORK.value,
             note=draft.note.strip(),
             labels=draft.labels.strip(),
-            due_date=draft.due_date,
+            due_date=due_date,
+            due_time=due_time,
             parent_id=draft.parent_id,
         )
         if not cleaned.title:
@@ -98,6 +116,23 @@ class TaskServiceImpl(TaskService):
             refusal = nest_refusal(self._repo.list(), task_id, cleaned["parent_id"])
             if refusal is not None:
                 raise InvalidTaskError(refusal)
+        if "due_date" in cleaned or "due_time" in cleaned:
+            # 局部更新可能只带两个字段中的一个：拿库里现存的另一个补齐再规整，
+            # 清掉日期时顺带把时刻也收掉，不留下“有时刻没日期”的脏数据。
+            existing = self._repo.get(task_id)
+            if existing is None:
+                return None
+            date_value = (
+                cleaned["due_date"] if "due_date" in cleaned else existing.due_date
+            )
+            time_value = (
+                cleaned["due_time"] if "due_time" in cleaned else existing.due_time
+            )
+            date_value, time_value = _cleaned_due(date_value, time_value)
+            if "due_date" in cleaned:
+                cleaned["due_date"] = date_value
+            if "due_time" in cleaned or time_value != existing.due_time:
+                cleaned["due_time"] = time_value
         return self._repo.update(task_id, cleaned)
 
     def set_status(self, task_id: int, status: str) -> Task | None:

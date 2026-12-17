@@ -54,10 +54,11 @@ structure where the UI never touches the database and the business rules never t
   (time + title), a header line counting what is left and what is done, and today's column tinted.
   **Year**: twelve mini months whose cells darken with the number of tasks that day (normalised
   against the year's peak, so months compare fairly); click a month label to jump there.
-  Entries are placed by their anchor: **finished work sits at the moment it was finished**, **open
-  work sits on its due date** with a rough hour by urgency (do-now 09:00, delegate 10:30, schedule
-  14:00, later 16:00), drifting 30 minutes apart inside a slot — the position is “roughly when”, not
-  a schedule. Click any chip for the **detail dialog** (quadrant, category, due, created and
+  Entries are placed by their anchor: **finished work sits at the moment it was finished**; **open
+  work sits on its due time** — a task with an hour and minute lands on that exact time (09:30
+  stays 09:30), while a date-only task gets a rough hour by urgency (do-now 09:00, delegate 10:30,
+  schedule 14:00, later 16:00), drifting 30 minutes apart inside a slot and steering around exact
+  times. Click any chip for the **detail dialog** (quadrant, category, due, created and
   finished times, parent and subtask progress, labels, notes) and tick it complete or jump to edit;
   click «+N 更多» or the empty part of a cell for that day's full hour-by-hour agenda. How many
   chips a cell holds — and how tall a year cell is — comes from the measured size, so shrinking the
@@ -66,10 +67,15 @@ structure where the UI never touches the database and the business rules never t
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
   category to work. Coming from a parent, the form opens with a read-only «父任务» row on top.
-- **A due date, and when it was created** — pick a due date from the calendar in the dialog. The row
-  then reads «逾期 2 天» / «今天截止» / «明天截止» or just the date, in the tone that fits; completed
-  tasks stop shouting and simply show the date. Creation time is written automatically and shown
-  read-only when you edit a task.
+- **A due time down to the minute, and when it was created** — clicking «截止时间» opens a month
+  calendar with a time bar underneath: pick a date (the dialog stays open), set any hour / minute
+  from the two dropdowns (defaulting to the next full hour, so picking “today” never starts out
+  overdue), then press «完成» to commit; «取消» discards and «清除» clears the due. «定时 / 全天»
+  toggles between a date + time (the default for new tasks) and a date-only all-day due (kept as-is
+  for legacy rows; switch to 定时 to add a time when editing). The row then reads «逾期 2 小时» /
+  «逾期 15 分钟» / «今天 09:30 截止» / «明天 09:30 截止» or «12月20日 09:30», in the tone that
+  fits; completed tasks stop shouting and simply show the date (and time). Creation time is written
+  automatically and shown read-only when you edit a task.
 - **Tick to finish** — completed rows go grey with a strikethrough, and the ring in the header shows
   both the percentage and the absolute `done/total`.
 - **Drag by the row's left edge** — the grip at the start of a row is the hint, but the whole
@@ -127,19 +133,27 @@ search when it is embedded.
 ## Where the data lives
 
 One table, `tasks`, mapped by SQLModel: `id`, `title`, `importance`, `urgency`, `category`,
-`status`, `labels`, `note`, `due_date`, `parent_id`, `sort_order`, `created_at`, `updated_at`,
-`completed_at` — every timestamp is timezone-aware UTC. The quadrant takes no column of its own: it
-is computed from `importance` × `urgency`.
+`status`, `labels`, `note`, `due_date`, `due_time`, `parent_id`, `sort_order`, `created_at`,
+`updated_at`, `completed_at` — every timestamp is timezone-aware UTC. The quadrant takes no column
+of its own: it is computed from `importance` × `urgency`.
 
 `due_date` is a plain calendar date, not a timestamp: "when is this due" is a local-calendar
-question, and storing it as a moment would slip a day across time zones. `created_at` is filled in
-by the model when a task is first saved; editing a task never touches it and only refreshes
-`updated_at`. `completed_at` is stamped exactly once, at the moment a task really becomes done — the
-calendar needs it to put "this was finished on that day" back where it belongs; `updated_at` would
-move the finish date every time you edit a title.
+question, and storing it as a moment would slip a day across time zones. `due_time` is the local
+wall-clock time of that day, down to the minute (seconds and microseconds are zeroed on write);
+`NULL` means an all-day due that only knows its date. Both fields are local readings and are never
+converted across time zones. A `due_time` always has a `due_date` (the service layer keeps that
+invariant, so "time without date" cannot be stored). The default time is the next full hour
+(after 23:00 it lands on 23:59); the single source of these rules is `models/due.py` and the
+wording table lives in `view/formatting.py`, both pure functions that accept an injected "now".
+`created_at` is filled in by the model when a task is first saved; editing a task never touches it
+and only refreshes `updated_at`. `completed_at` is stamped exactly once, at the moment a task
+really becomes done — the calendar needs it to put "this was finished on that day" back where it
+belongs; `updated_at` would move the finish date every time you edit a title.
 
 `initialize()` is idempotent: it creates the table on first run, and when it opens an older file it
-adds the missing `sort_order` / `labels` / `due_date` / `importance` / `urgency` columns. The manual
+adds the missing `sort_order` / `labels` / `due_date` / `due_time` / `importance` / `urgency`
+columns. When `due_time` is added, every old row stays `NULL` (a date-only all-day due — the same
+meaning it had before the upgrade). The manual
 order is backfilled only when `sort_order` itself is new, so later upgrades keep the arrangement you
 dragged into place. A legacy one-dimensional `priority` is converted on the first upgrade
 (high → important and urgent, medium → important, low → neither) and then dropped. New tasks land at
@@ -152,15 +166,16 @@ cs-todo/
 ├── main.py                  # thin entry: sys.path bootstrap + run()
 ├── pyproject.toml           # src layout, `cs-todo` console script
 ├── scripts/
-│   └── check_architecture.py# AST guard for layers and annotations
+│   ├── check_architecture.py# AST guard for layers and annotations
+│   └── test_due_time.py     # due-time rules: pure functions + migration & storage round-trip
 └── src/cs_todo/
     ├── bootstrap.py         # composition root: the only place that wires classes
     ├── _paths.py            # project root / database / assets paths
-    ├── models/              # Task, enums, display labels, frozen state, errors
+    ├── models/              # Task, enums, quadrants, hierarchy, due rules, agenda, labels, state
     ├── infra/               # TaskRepository port + SQLite implementation
     ├── service/             # TaskService port + validation, filtering, stats
     ├── viewmodel/           # pure-Python ViewModel + TodoViewModelImpl
-    └── view/                # cs-ui components, design tokens, hooks, formatting
+    └── view/                # cs-ui components, design tokens, hooks, formatting, due selector
 ```
 
 Dependencies only ever point one way:
@@ -180,12 +195,16 @@ else. The view model holds immutable state and publishes a single callback; the 
 ## Checks
 
 ```bash
-python scripts/check_architecture.py
+python scripts/check_architecture.py   # static layering + annotation guard
+python scripts/test_due_time.py        # due-time rule table + legacy migration + storage round-trip
 ```
 
-This is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
+The first is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
 high layers import only ports, that nothing does a dynamic import, that only `view/` touches `ui`,
-and that every function is fully annotated. Currently: **5 layers / 42 modules, all green.**
+and that every function is fully annotated. Currently: **5 layers / 44 modules, all green.**
+The second runs 53 assertions against a throwaway SQLite file (default time, minute flooring, the
+three overdue tiers, the date-only / timed wording tables, calendar placement, write contract) in a
+few dozen milliseconds; its exit code is the verdict and your real data is never touched.
 
 ## Small notes
 
@@ -204,3 +223,16 @@ and that every function is fully annotated. Currently: **5 layers / 42 modules, 
   carries the family with it — a `TextStyle` replaces the inherited one rather than merging, so a
   style that only sets size would silently drop back to the platform font.
 
+
+内容由AI生成
+
+---
+AIGC:
+  Label: "1"
+  ContentProducer: 001191340100MA8QP9WJ5400000
+  ProduceID: 1e358118-0d52-451c-9201-3653248d66b4:6b5e3e6b-b0d2-4065-b7f1-0fe380ee1d2c
+  ReservedCode1: ""
+  ContentPropagator: 001191340100MA8QP9WJ5400000
+  PropagateID: 1e358118-0d52-451c-9201-3653248d66b4:6b5e3e6b-b0d2-4065-b7f1-0fe380ee1d2c
+  ReservedCode2: ""
+---

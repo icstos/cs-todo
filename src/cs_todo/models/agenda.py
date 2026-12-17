@@ -5,9 +5,13 @@
 
 * **已完成** —— 用 ``completed_at`` 换算成本地日期与时刻。它记的是"这件事哪天做完的"，
   于是历史会自己排成一条时间线，绿色条目落在它真实的分钟上。
-* **未完成** —— 用 ``due_date``。截止日只到"天"，没有时分秒，于是给它一个**大致时刻**：
-  按象限的紧迫程度分档（立即做 09:00、委托做 10:30、计划做 14:00、稍后做 16:00）。
-  这不是精确排期，只是让一天有个自然的形状 —— 越急的越靠前，同档的并排在同一行。
+* **未完成** —— 用截止时间。定了时刻（``due_time``）的任务落在那个真实时刻上，一步不挪；
+  只定了日期（``due_time`` 为空）的任务退回到一个**大致时刻**：按象限的紧迫程度分档
+  （立即做 09:00、委托做 10:30、计划做 14:00、稍后做 16:00）。这不是精确排期，只是让
+  一天有个自然的形状 —— 越急的越靠前，同档的并排在同一行。
+
+"精确时刻"的条目（已完成 + 定了时分的待办）位置由用户/历史说了算，错开规则只拿它们
+当路障绕开，不会挪动它们；旧的"只到日期"数据依然走大致时刻，行为与从前一致。
 
 两个锚点都没有的任务（没截止日、也没做完）不进日历：它不属于任何一天，硬塞给
 "今天"只会让日历说假话。视图把这类任务数出来，在页脚轻声提一句。
@@ -24,6 +28,7 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 from enum import StrEnum
 
+from cs_todo.models.due import due_moment
 from cs_todo.models.enums import TaskStatus
 from cs_todo.models.quadrant import QUADRANT_ORDER, Quadrant
 from cs_todo.models.task import Task
@@ -121,6 +126,15 @@ class AgendaEntry:
         """是否已完成 —— 视图据此上绿色、加删除线。"""
         return self.kind is EntryKind.DONE
 
+    @property
+    def exact(self) -> bool:
+        """时刻是否精确：已完成（真实完成时刻）与定了时分的待办都算精确。
+
+        精确条目在排时间轴时位置不变；只有"只定日期"的待办才参与 30 分钟错开。
+        由任务字段现算，不单独存 —— 不会出现"标记精确、任务却没时刻"的分叉。
+        """
+        return self.kind is EntryKind.DONE or self.task.due_time is not None
+
 
 @dataclass(frozen=True, slots=True)
 class AgendaRow:
@@ -168,8 +182,9 @@ class CalendarDay:
 class DayCell:
     """月历里的一格：那天有哪些条目，按时刻排好。
 
-    单元格直接就是这一天的"简易日程"：任务条按大致时刻从上往下排，所以点开日历
-    不用再切到某一天 —— 一个月的形状和每一天的内容在同一屏里。
+    单元格直接就是这一天的"简易日程"：任务条按时刻从上往下排（定时的就是真实时刻，
+    只定日期的用大致时刻），所以点开日历不用再切到某一天 —— 一个月的形状和每一天的
+    内容在同一屏里。
     """
 
     day: date
@@ -199,7 +214,7 @@ def _local(moment: datetime) -> datetime:
 
 
 def approximate_at(due: date, quadrant: Quadrant) -> datetime:
-    """未完成任务的"大致时刻"：截止日 + 按象限分档的时段。
+    """只定了日期（没有时刻）的未完成任务：截止日 + 按象限分档的大致时段。
 
     Args:
         due: 截止日。
@@ -216,10 +231,14 @@ def entry_of(task: Task) -> AgendaEntry | None:
     """一条任务在日历上的位置；两个锚点都没有时返回 ``None``。
 
     已完成优先：一件做完的事，它"发生"在完成的那一刻，而不是原定的截止日。
+    未完成的落在截止日；定了时分的落在那个精确时刻，只定日期的配一个大致时段。
     """
     if task.status == TaskStatus.COMPLETED.value and task.completed_at is not None:
         return AgendaEntry(task, _local(task.completed_at), EntryKind.DONE)
     if task.due_date is not None:
+        moment = due_moment(task)
+        if moment is not None:
+            return AgendaEntry(task, moment, EntryKind.DUE)
         return AgendaEntry(task, approximate_at(task.due_date, task.quadrant), EntryKind.DUE)
     return None
 
@@ -236,20 +255,21 @@ def _order(entry: AgendaEntry) -> tuple[int, int, int, str]:
 
 
 def _spread(entries: Sequence[AgendaEntry]) -> list[AgendaEntry]:
-    """把同一"大致时段"的待办按顺序错开 30 分钟，让一天读起来像一条日程。
+    """把只定日期（没有时刻）的待办按顺序错开 30 分钟，让一天读起来像一条日程。
 
-    这件事只对待办做：已完成的事有真实时刻，不该被挪动。同一象限里的先后沿用
+    只挪"大致时刻"的条目：已完成的事有真实时刻，用户明确定了时分的待办也落在
+    真实时刻（09:30 就是 09:30），它们一步不动，只当路障。同一象限里的先后沿用
     用户拖出来的顺序（``sort_order``），所以日历上的次序和清单里看到的一致。
 
     Args:
         entries: 当天的全部条目（顺序未定）。
 
     Returns:
-        新的条目列表：待办时刻已错开，已完成原样。
+        新的条目列表：大致时刻的待办已错开，精确条目原样。
     """
     groups: dict[tuple[int, int], list[AgendaEntry]] = {}
     for entry in entries:
-        if not entry.is_done:
+        if not entry.exact:
             groups.setdefault((entry.hour, entry.minute), []).append(entry)
 
     spread: dict[int, AgendaEntry] = {}
@@ -266,16 +286,22 @@ def _spread(entries: Sequence[AgendaEntry]) -> list[AgendaEntry]:
 
     # 不同象限的时段可能撞在同一刻（例如"委托做"的 10:30 与"立即做"错开到 10:30）。
     # 撞了就往后挪 15 分钟 —— 待办之间永远不会精确重叠，读起来才是一条日程。
+    # 精确时刻的待办（用户明说的 09:30）原地不动，只记下"这些时刻已被占用"。
     pending = sorted(
         (entry for entry in moved if not entry.is_done),
         key=lambda item: (item.at, item.task.sort_order, item.task.title),
     )
+    exact_times = {entry.at for entry in pending if entry.exact}
     used: datetime | None = None
     settled: dict[int, AgendaEntry] = {}
     for entry in pending:
+        if entry.exact:
+            continue
         at = entry.at if used is None or entry.at > used else used + timedelta(minutes=15)
-        # 兜底：再怎么错开也不许跨过午夜 —— 条目一旦换了日期，就不属于这一天了。
         limit = datetime.combine(entry.day, time(23, 45))
+        while at in exact_times and at < limit:
+            at += timedelta(minutes=15)
+        # 兜底：再怎么错开也不许跨过午夜 —— 条目一旦换了日期，就不属于这一天了。
         at = min(at, limit)
         settled[entry.task.id or 0] = replace(entry, at=at) if at != entry.at else entry
         used = at

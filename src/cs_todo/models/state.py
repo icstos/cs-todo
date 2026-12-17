@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, time
 from typing import TypedDict
 
 from cs_todo.models.agenda import CalendarDay, DayCell, YearMonth
@@ -234,6 +234,8 @@ class TaskDraft:
     note: str = ""
     labels: str = ""
     due_date: date | None = None
+    #: 截止时刻（本地墙钟，分钟精度）；``None`` = 只到日期的全天截止。
+    due_time: time | None = None
     parent_id: int | None = None
 
 
@@ -248,4 +250,5 @@ class TaskChanges(TypedDict, total=False):
     note: str
     sort_order: int
     due_date: date | None
+    due_time: time | None
     parent_id: int | None

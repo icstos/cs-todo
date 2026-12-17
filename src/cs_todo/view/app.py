@@ -14,7 +14,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 
 import ui
 
@@ -37,7 +36,7 @@ from cs_todo.view.quadrants import QuadrantBoard
 from cs_todo.view.search_bar import SearchBar
 from cs_todo.view.segments import SegmentedChoice
 from cs_todo.view.sidebar import Sidebar
-from cs_todo.view.task_form import FormRegistry, TaskForm
+from cs_todo.view.task_form import DueBuffer, FormRegistry, TaskForm
 from cs_todo.view.task_item import TaskRowItem
 from cs_todo.viewmodel.ports import TodoViewModel
 
@@ -148,11 +147,12 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             field = form_registry.get(key)
             return str(getattr(field, "value", "") or "").strip()
 
-        def read_due(key: str) -> date | None:
-            """截止日是纯日期对象；没选或点清除后是 ``None``。"""
-            value = getattr(form_registry.get(key), "value", None)
-            return value if isinstance(value, date) else None
+        def read_due(key: str) -> DueBuffer:
+            """截止时间：日期 + 可选时刻（``None`` = 全天）。没选或点清除后两项都是 ``None``。"""
+            buffer = form_registry.get(key)
+            return buffer if isinstance(buffer, DueBuffer) else DueBuffer()
 
+        due = read_due("due")
         vm.save_form(
             TaskDraft(
                 title=read_text("title"),
@@ -161,7 +161,8 @@ def App(*, vm: TodoViewModel) -> ui.Control:
                 category=str(form_registry.get("category", Category.WORK.value)),
                 note=read_text("note"),
                 labels=read_text("labels"),
-                due_date=read_due("due"),
+                due_date=due.value,
+                due_time=due.time,
             )
         )
 

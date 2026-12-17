@@ -2,9 +2,9 @@
 
 左上角是"我在看哪一段"（月份 / 第几周 / 年份）与前后翻页，右上角是月 / 周 / 年切换：
 
-* **月** —— 六周网格，每格摊开那一天的简易日程：小字任务条按大致时刻排，时间在前、
-  标题在后，底色即状态（绿 = 已完成并带删除线，象限色 = 待办）。放不下的收进
-  「+N 更多」。
+* **月** —— 六周网格，每格摊开那一天的简易日程：小字任务条按时刻排（定时的是真实时刻，
+  只定日期的是象限大致时段），时间在前、标题在后，底色即状态（绿 = 已完成并带删除线，
+  象限色 = 待办）。放不下的收进「+N 更多」。
 * **周** —— 周一至周日七列，每列是那天的时间轴：每条约一张小卡片（时刻 + 标题），
   列头给出"剩几条 / 完成几条"，今天那一列淡主色底。窄了就用两行排，横排塞不下。
 * **年** —— 十二个月各一张迷你月历，格子深浅 = 当天任务条数（按全年峰值归一，
@@ -37,6 +37,7 @@ from cs_todo.models.constants import (
     QUADRANT_LABEL,
     QUADRANT_TRAIT,
 )
+from cs_todo.models.due import is_overdue
 from cs_todo.models.enums import CalendarMode
 from cs_todo.models.lunar import lunar_label, lunar_of, lunar_text
 from cs_todo.models.quadrant import Quadrant
@@ -58,6 +59,7 @@ from cs_todo.view.design import (
 )
 from cs_todo.view.formatting import (
     format_date_label,
+    format_datetime_label,
     format_month_title,
     format_timestamp,
     format_week_title,
@@ -179,6 +181,9 @@ def _entry_tooltip(entry: AgendaEntry) -> str:
     hint = QUADRANT_HINT[task.quadrant.value]
     if entry.is_done:
         return f"{entry.clock} 完成 · {hint}"
+    if task.due_time is not None:
+        # 用户明确定时刻的：写时刻就是时刻，不再说“大致”
+        return f"截止 {format_datetime_label(task.due_date, task.due_time)} · {hint}"
     return f"截止 {format_date_label(task.due_date)} · 大致 {entry.clock} · {hint}"
 
 
@@ -773,11 +778,7 @@ def AgendaChip(entry: AgendaEntry, *, on_open: TaskHandler) -> ui.Control:
     if hovered:
         tint = ui.Colors.with_opacity(CALENDAR_CHIP_HOVER_ALPHA, accent)
 
-    overdue = (
-        not entry.is_done
-        and task.due_date is not None
-        and task.due_date < date.today()
-    )
+    overdue = not entry.is_done and is_overdue(task)
     right: list[ui.Control] = []
     if overdue:
         right.append(
@@ -997,7 +998,9 @@ def TaskDetailDialog(
     task = detail.task
     quadrant = task.quadrant.value
     due_text = (
-        format_date_label(task.due_date) if task.due_date is not None else "不限期"
+        format_datetime_label(task.due_date, task.due_time)
+        if task.due_date is not None
+        else "不限期"
     )
 
     meta: list[ui.Control] = [

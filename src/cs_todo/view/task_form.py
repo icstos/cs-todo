@@ -5,16 +5,20 @@
 标签与控件纵向居中。字段自己不再带 ``label``，避免同一张表单里出现"标签在上"和
 "标签在左"两种气质。
 
-截止日为什么用一个"假输入框 + 日历对话框"，而不是现成的 ``DateInput``：
-``DateInput`` 的月历挂在**页面浮层**，而 Flutter 的对话框是路由，永远画在浮层之上
-—— 面板会整块藏在对话框背后（真机截图确认过）。所以这一行做成"看起来像单行输入框
-的可点区域"，点开再弹一个带 ``ui.Calendar`` 的小对话框：日历在对话框里，层级天然
-正确，也和 Material 自带日期选择器的形态一致。
+截止时间为什么用一个"假输入框 + 日历与时刻对话框"，而不是现成的 ``DateInput`` /
+``DateTimeInput``：这两个控件的面板挂在**页面浮层**，而 Flutter 的对话框是路由，永远画在
+浮层之上 —— 面板会整块藏在对话框背后（真机截图确认过）。所以这一行做成"看起来像单行
+输入框的可点区域"，点开再弹一个自带 ``ui.Calendar`` 与 :class:`~view.due_picker.TimeSelector`
+的小对话框：日历与时刻都在对话框里，层级天然正确，也和 Material 自带日期选择器的形态一致。
+
+对话框里的操作是"草稿 -> 完成才生效"：点日期只改草稿并留在对话框里（还要选时刻），
+点「完成」才把（日期，时刻）一起交给表单；「取消」原样丢弃，「清除」回到不限期。
+全天 = 只到日期（``time`` 为 ``None``）；定时 = 日期 + 到分钟的时刻。
 
 表单值不放在 ``use_state`` 里逐字回写（那会让每次敲键都重渲染整棵控件树）：
 三个文本框各自写进一份 :class:`TextBuffer`，选择项（重要度 / 紧急度 / 分类）用
-``use_state`` 持有，截止日既用 ``use_state`` 驱动显示、又镜像进 :class:`DateBuffer`
-供保存时读取。渲染时把这些
+``use_state`` 持有，截止时间用两个 ``use_state``（日期 + 可选时刻）驱动显示与选择器，
+并镜像进 :class:`DueBuffer` 供保存时读取。渲染时把这些
 数据对象登记到外层 ``form`` 字典，保存按钮点击时读 ``form`` 拿最新值 —— 唯一来源
 是数据对象，不是某个控件属性。
 
@@ -28,22 +32,25 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 
 import ui
 
 from cs_todo.models.constants import CATEGORY_LABEL, IMPORTANCE_LABEL, URGENCY_LABEL
+from cs_todo.models.due import default_due_time
 from cs_todo.models.enums import Category
 from cs_todo.models.quadrant import Level, Quadrant, levels_of
 from cs_todo.models.task import Task
 from cs_todo.view.design import CATEGORY_ICON
-from cs_todo.view.formatting import format_date_label, format_timestamp
+from cs_todo.view.due_picker import TimeSelector
+from cs_todo.view.formatting import format_datetime_label, format_timestamp
 from cs_todo.view.segments import SegmentedChoice
 
 __all__ = [
     "FORM_LABEL_WIDTH",
     "FORM_WIDTH",
-    "DateBuffer",
+    "CalendarBuffer",
+    "DueBuffer",
     "FormRegistry",
     "TaskForm",
     "TextBuffer",
@@ -93,10 +100,27 @@ class TextBuffer:
 
 
 @dataclass(slots=True)
-class DateBuffer:
-    """截止日的取值出口：显示由 ``use_state`` 驱动，这里只镜像最新值给保存用。"""
+class DueBuffer:
+    """截止时间的取值出口：显示由 ``use_state`` 驱动，这里镜像最新值给保存用。
+
+    ``value`` 是本地纯日期（``None`` = 不限期）；``time`` 是当天的本地墙钟时刻
+    （``None`` = 只到日期的全天截止）。两者总是成对更新，不留"有时刻没日期"。
+    """
 
     value: date | None = None
+    time: time | None = None
+
+
+@dataclass(slots=True)
+class CalendarBuffer:
+    """本次打开对话框所用的 :class:`ui.Calendar` 实例。
+
+    放进 ``use_ref`` 而不是每帧新建：日历自己记着"正在翻到哪个月"，表单因
+    选时分而重渲染时，新建实例会把视图拽回选中日期所在的月份。每次点开
+    截止时间时重建一颗，从当前截止日（或今天）开始看。
+    """
+
+    calendar: ui.Calendar | None = None
 
 
 type FormRegistry = dict[str, object]
@@ -132,20 +156,29 @@ def _text_field(
     )
 
 
-def _due_field(value: date | None, on_click: Callable[[], None]) -> ui.Control:
-    """截止日的外壳：长得和单行输入框一样，但整块可点。
+def _due_field(
+    value: date | None, moment: time | None, on_click: Callable[[], None]
+) -> ui.Control:
+    """截止时间的外壳：长得和单行输入框一样，但整块可点。
 
     用自绘容器而不是只读 ``TextField``：``TextField`` 会吞掉指针事件，点框体
     没反应，只有尾巴上的图标能点 —— 那太考验运气了。
+    文案与悬停提示直接取 :func:`format_datetime_label`：定时任务写
+    ``2026年12月20日 09:30``，全天任务只写日期，与列表徽标、详情同一口径。
     """
     has_value = value is not None
+    text = (
+        format_datetime_label(value, moment)
+        if has_value
+        else "可选，点击选择日期与时间"
+    )
     return ui.Container(
         height=CONTROL_HEIGHT,
         border_radius=ui.RADIUS["lg"],
         border=ui.Border.all(1, ui.Colors.OUTLINE_VARIANT),
         padding=ui.Padding.symmetric(horizontal=ui.SPACE["3"]),
         alignment=ui.Alignment.CENTER_LEFT,
-        tooltip="选择截止日期",
+        tooltip="选择截止时间",
         on_click=lambda _: on_click(),
         ink=True,
         ink_color=ui.state_layer("hover", role=ui.Colors.PRIMARY),
@@ -154,7 +187,7 @@ def _due_field(value: date | None, on_click: Callable[[], None]) -> ui.Control:
             vertical_alignment=ui.CrossAxisAlignment.CENTER,
             controls=[
                 ui.Text(
-                    format_date_label(value) if has_value else "可选，点击选择日期",
+                    text,
                     size=ui.FONT_SIZE["body"],
                     color=(
                         ui.Colors.ON_SURFACE
@@ -225,10 +258,26 @@ def TaskForm(
     title = ui.use_ref(lambda: TextBuffer(task.title if task else "")).current
     labels = ui.use_ref(lambda: TextBuffer(task.labels if task else "")).current
     note = ui.use_ref(lambda: TextBuffer(task.note if task else "")).current
-    due_ref = ui.use_ref(lambda: DateBuffer()).current
+    due_ref = ui.use_ref(lambda: DueBuffer()).current
+    calendar_ref = ui.use_ref(lambda: CalendarBuffer()).current
 
-    due, set_due = ui.use_state(task.due_date if task else None)
+    # 已确定的截止时间（表单值）：日期 + 可选时刻（``None`` = 全天）。
+    due_date, set_due_date = ui.use_state(task.due_date if task else None)
+    due_time, set_due_time = ui.use_state(task.due_time if task else None)
     picker_open, set_picker_open = ui.use_state(False)
+
+    # 对话框里的草稿：点「完成」才回写上面两个值，所以「取消」天然不脏数据。
+    draft_date, set_draft_date = ui.use_state(task.due_date if task else None)
+    draft_time, set_draft_time = ui.use_state(
+        task.due_time
+        if task is not None and task.due_time is not None
+        else default_due_time(datetime.now())
+    )
+    # 全天：编辑老数据（只到日期）时原样呈现，不偷偷改成定时；新任务默认「定时」，
+    # 所以新建时只要一选日期，截止时间就精确到分钟。
+    all_day, set_all_day = ui.use_state(
+        task is not None and task.due_date is not None and task.due_time is None
+    )
 
     # 初值优先级：编辑取自己 → 从卡片进来看那一格 → 从某行进来看父任务 → 默认。
     # 子任务默认跟着父任务的象限走，省得"挂上去之后又跳到别的格"。
@@ -247,17 +296,47 @@ def TaskForm(
         task.category if task else Category.WORK.value
     )
 
-    def pick(day: date) -> None:
-        """点中某一天：写入并收起对话框（点完即生效，不用再点"确定"）。"""
-        set_due(day)
+    def pick_day(day: date) -> None:
+        """点中某一天：只记进草稿，对话框不收起 —— 还要选时刻，再点「完成」。"""
+        set_draft_date(day)
+
+    def pick_hour(hour: int) -> None:
+        """选小时：只换钟点，分钟保持用户已选的值。"""
+        set_draft_time(draft_time.replace(hour=hour))
+
+    def pick_minute(minute: int) -> None:
+        """选分钟：只换分钟，小时保持用户已选的值。"""
+        set_draft_time(draft_time.replace(minute=minute))
+
+    def open_picker() -> None:
+        """打开对话框：草稿复位成当前截止时间（没有时刻就给下一个整点）。"""
+        set_draft_date(due_date)
+        set_draft_time(
+            due_time if due_time is not None else default_due_time(datetime.now())
+        )
+        set_all_day(due_date is not None and due_time is None)
+        calendar_ref.calendar = ui.Calendar(value=due_date, on_select=pick_day)
+        set_picker_open(True)
+
+    def close_picker() -> None:
+        """取消：丢弃草稿，表单值一点不变。"""
+        set_picker_open(False)
+
+    def confirm_picker() -> None:
+        """完成：把草稿（日期 + 时刻 / 全天）一起写回表单值并收起。"""
+        set_due_date(draft_date)
+        set_due_time(None if draft_date is None or all_day else draft_time)
         set_picker_open(False)
 
     def clear_due() -> None:
-        set_due(None)
+        """清除：回到不限期。"""
+        set_due_date(None)
+        set_due_time(None)
         set_picker_open(False)
 
     # 每次渲染同步一次引用；保存时读 form 拿到的就是最新值。
-    due_ref.value = due
+    due_ref.value = due_date
+    due_ref.time = due_time
     form.update(
         title=title,
         labels=labels,
@@ -268,27 +347,48 @@ def TaskForm(
         category=category,
     )
 
-    # 日历对话框：hooks 必须每帧无条件调用，关闭时传 None。
-    ui.use_dialog(
-        ui.AlertDialog(
-            modal=True,
-            title="选择截止日期",
-            content=ui.Container(
-                width=CALENDAR_WIDTH,
-                content=ui.Calendar(value=due, on_select=pick).ui(),
-            ),
-            actions=(
-                [
-                    ui.Button("清除", on_click=lambda _: clear_due()),
-                    ui.Button("取消", on_click=lambda _: set_picker_open(False)),
-                ]
-                if due is not None
-                else [ui.Button("取消", on_click=lambda _: set_picker_open(False))]
-            ),
+    def picker_dialog() -> ui.AlertDialog | None:
+        """截止时间对话框：月历在上、时刻选择条在下，完成才写入。"""
+        calendar = calendar_ref.calendar
+        if not picker_open or calendar is None:
+            return None
+        actions: list[ui.Control] = []
+        if draft_date is not None:
+            actions.append(ui.Button("清除", on_click=lambda _: clear_due()))
+        actions.append(ui.Button("取消", on_click=lambda _: close_picker()))
+        actions.append(
+            ui.Button(
+                "完成",
+                icon=ui.Icons.CHECK,
+                style_type=ui.StyleType.PRIMARY,
+                on_click=lambda _: confirm_picker(),
+            )
         )
-        if picker_open
-        else None
-    )
+        return ui.AlertDialog(
+            modal=True,
+            scrollable=True,
+            title="选择截止时间",
+            content=ui.Column(
+                width=CALENDAR_WIDTH,
+                tight=True,
+                spacing=ui.SPACE["3"],
+                controls=[
+                    ui.Container(content=calendar.ui()),
+                    TimeSelector(
+                        draft_time.hour,
+                        draft_time.minute,
+                        all_day=all_day,
+                        on_hour=pick_hour,
+                        on_minute=pick_minute,
+                        on_all_day=set_all_day,
+                    ),
+                ],
+            ),
+            actions=actions,
+        )
+
+    # 对话框：hooks 必须每帧无条件调用，关闭时传 None。
+    ui.use_dialog(picker_dialog())
 
     rows: list[ui.Control] = [
         *(
@@ -333,7 +433,7 @@ def TaskForm(
         ),
         _row(
             "截止时间",
-            _due_field(due, lambda: set_picker_open(True)),
+            _due_field(due_date, due_time, open_picker),
         ),
         _row("标签", _text_field(labels, "可选，用逗号分隔，例如：紧急, 客户, 本周")),
         _row(

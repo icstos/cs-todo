@@ -14,12 +14,14 @@
 完成时刻单独存 ``completed_at``，而不是复用 ``updated_at``：日历要按"这件事是哪天做完的"
 归位，编辑一次标题就把时间挪走的话，历史就看不出原样了。
 
-截止日是**纯日期**（``date``，不带时分秒）：待办的"什么时候到期"按用户本地的
-日历日算，存成时间戳反而会在跨时区时错开一天。
+截止日期由两个字段组成：``due_date`` 是**纯日期**（``date``，不带时分秒），
+``due_time`` 是当天的**本地墙钟时刻**（``time``，精确到分钟；``None`` = 只到日期的
+全天截止）。待办的"什么时候到期"按用户本地的日历与钟点算，存成时间戳反而会在跨
+时区时错开一天或一小时。两者都由 :mod:`cs_todo.models.due` 统一解释。
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from typing import Optional
 
 from sqlmodel import Field, SQLModel
@@ -50,6 +52,9 @@ class Task(SQLModel, table=True):
     note: str = Field(default="", max_length=2000)
     sort_order: int = Field(default=0, index=True)
     due_date: Optional[date] = Field(default=None)  # 截止日；None = 不限期
+    #: 截止时刻（本地墙钟，分钟精度）；``None`` = 只到日期的全天截止。
+    #: 只有 ``due_date`` 有值时才有意义（服务层保证不出现"有时刻没日期"）。
+    due_time: Optional[time] = Field(default=None)
     #: 父任务 id；``None`` = 独立任务。自引用外键，删除父任务时由仓储层连带清理。
     parent_id: Optional[int] = Field(
         default=None,

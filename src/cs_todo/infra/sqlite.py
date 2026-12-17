@@ -2,7 +2,7 @@
 
 数据库位置与迁移前的 ``<项目根>/cs_todo.db`` 完全一致 —— 迁移不触碰用户数据。
 ``initialize()`` 同时负责历史库补列（``sort_order`` / ``labels`` / ``due_date`` /
-``importance`` / ``urgency`` / ``parent_id`` / ``completed_at``）与排序回填。
+``due_time`` / ``importance`` / ``urgency`` / ``parent_id`` / ``completed_at``）与排序回填。
 """
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ from cs_todo.models.task import Task
 
 __all__ = ["DB_PATH", "SqliteTaskRepository"]
 
-#: 允许被显式改成 ``None`` 的列：截止日（不限期）与父任务（独立任务）。
-_NULLABLE = frozenset({"due_date", "parent_id"})
+#: 允许被显式改成 ``None`` 的列：截止日（不限期）、截止时刻（全天）与父任务（独立任务）。
+_NULLABLE = frozenset({"due_date", "due_time", "parent_id"})
 
 #: 与迁移前相同：项目根目录下的 cs_todo.db；路径由 _paths 统一出口解析。
 DB_PATH: Path = database_path()
@@ -80,6 +80,10 @@ class SqliteTaskRepository(TaskRepository):
             if "due_date" not in columns:
                 # 截止日可以没有：旧任务保持 NULL，界面就不画徽标
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN due_date DATE")
+            if "due_time" not in columns:
+                # 截止时刻可以没有：旧任务与“只定日期”的新任务都为 NULL（全天），
+                # 界面照旧按日期与大致时段展示 —— 升级不改动任何已有数据的含义。
+                conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN due_time TIME")
             if "parent_id" not in columns:
                 # 老任务都是独立任务：整列为 NULL，层级从零开始建
                 conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN parent_id INTEGER")
@@ -165,6 +169,7 @@ class SqliteTaskRepository(TaskRepository):
                 note=draft.note,
                 labels=draft.labels,
                 due_date=draft.due_date,
+                due_time=draft.due_time,
                 parent_id=draft.parent_id,
                 sort_order=sort_order,
             )
@@ -182,9 +187,9 @@ class SqliteTaskRepository(TaskRepository):
             for key, value in changes.items():
                 if not hasattr(task, key):
                     continue
-                # 允许改成 None 的只有两个"清空有意义"的字段：截止日（不限期）、
-                # 父任务（提升为独立任务）。其余字段的 None 一律当作"没改"。
-                # 完成态不走这里 —— 它要连带 ``completed_at``，见 :meth:`set_status`。
+                # 允许改成 None 的只有三个“清空有意义”的字段：截止日（不限期）、
+                # 截止时刻（回到全天）、父任务（提升为独立任务）。其余字段的 None
+                # 一律当作“没改”。完成态不走这里 —— 它要连带 ``completed_at``。
                 if value is None and key not in _NULLABLE:
                     continue
                 setattr(task, key, value)
