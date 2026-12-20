@@ -11,14 +11,26 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import ui
 
+from cs_todo.models.background import BackgroundAlert
+from cs_todo.models.enums import ToastTone
 from cs_todo.models.events import Shortcut
+from cs_todo.view.desktop_notify import create_desktop_bridge
 from cs_todo.view.feedback import show_toast
 from cs_todo.viewmodel.ports import TodoViewModel
 
-__all__ = ["chain_keyboard_handlers", "use_notices", "use_shortcuts", "use_vm"]
+__all__ = [
+    "WindowFocusState",
+    "chain_keyboard_handlers",
+    "use_background_alerts",
+    "use_notices",
+    "use_shortcuts",
+    "use_vm",
+    "use_window_lifecycle",
+]
 
 
 def chain_keyboard_handlers(
@@ -78,6 +90,122 @@ def use_notices(page: ui.Page, vm: TodoViewModel) -> None:
             show_toast(page, claimed.message, tone=claimed.tone.value)
 
     ui.use_effect(setup, [notice])
+
+
+@dataclass(slots=True)
+class WindowFocusState:
+    """窗口前台状态：由 window 事件更新，后台提醒据此分流播报渠道。"""
+
+    foreground: bool = True
+
+
+def _is_foreground(page: ui.Page) -> bool:
+    """读取窗口当前的焦点 / 最小化状态；非桌面环境按前台处理。"""
+    window = getattr(page, "window", None)
+    if window is None:
+        return True
+    minimized = bool(getattr(window, "minimized", False))
+    focused = getattr(window, "focused", None)
+    return not minimized and focused is not False
+
+
+def use_window_lifecycle(page: ui.Page, vm: TodoViewModel) -> WindowFocusState:
+    """绑定窗口焦点 / 关闭事件：跟踪前台状态，关闭时停止调度器。
+
+    监听挂在 ``page.window.on_event`` 与 ``page.on_close`` 上，沿用键盘钩子的
+    chaining 约定：若已有处理器，先更新自己再交给旧处理器，卸载时只恢复自己。
+    """
+    state = ui.use_ref(lambda: WindowFocusState(foreground=_is_foreground(page))).current
+
+    def setup() -> Callable[[], None]:
+        window = getattr(page, "window", None)
+        previous_window = (
+            getattr(window, "on_event", None) if window is not None else None
+        )
+
+        def window_handler(event: ui.WindowEvent) -> None:
+            event_type = getattr(event, "type", None)
+            kind = getattr(event_type, "value", event_type)
+            if kind in ("focus", "show"):
+                state.foreground = True
+            elif kind in ("blur", "minimize", "hide", "close"):
+                state.foreground = False
+            elif kind in ("restore", "maximize", "unmaximize"):
+                state.foreground = not bool(getattr(window, "minimized", False))
+            if kind == "close":
+                vm.shutdown_background()
+            if previous_window is not None:
+                previous_window(event)
+
+        if window is not None:
+            window.on_event = window_handler
+
+        previous_close = getattr(page, "on_close", None)
+
+        def close_handler(event: object) -> None:
+            try:
+                vm.shutdown_background()
+            finally:
+                if previous_close is not None:
+                    previous_close(event)
+
+        page.on_close = close_handler
+
+        def cleanup() -> None:
+            if window is not None and getattr(window, "on_event", None) is window_handler:
+                window.on_event = previous_window
+            if getattr(page, "on_close", None) is close_handler:
+                page.on_close = previous_close
+
+        return cleanup
+
+    ui.use_effect(setup, [])
+    return state
+
+
+def _show_alert_card(page: ui.Page, alert: BackgroundAlert) -> None:
+    """前台播报：cs-ui 的角落通知卡片（与 Message 回执分属两套语义）。"""
+    styles: dict[str, ui.StyleType] = {
+        ToastTone.SUCCESS.value: ui.StyleType.SUCCESS,
+        ToastTone.INFO.value: ui.StyleType.INFO,
+        ToastTone.WARNING.value: ui.StyleType.WARNING,
+        ToastTone.ERROR.value: ui.StyleType.ERROR,
+    }
+    style = styles.get(alert.tone.value, ui.StyleType.INFO)
+    duration = 6500 if alert.tone in (ToastTone.ERROR, ToastTone.WARNING) else 4500
+    try:
+        ui.Notification(
+            alert.body,
+            title=alert.title,
+            style_type=style,
+            duration=duration,
+        ).show(page)
+    except Exception:  # noqa: BLE001 - 通知展示失败不影响任务与界面
+        pass
+
+
+def use_background_alerts(
+    page: ui.Page,
+    vm: TodoViewModel,
+    focus: WindowFocusState,
+) -> None:
+    """播报后台提醒：前台用 cs-ui Notification，后台 / 最小化用系统桌面通知。"""
+    bridge = ui.use_ref(lambda: create_desktop_bridge()).current
+
+    def setup() -> None:
+        for alert in vm.claim_alerts():
+            if focus.foreground or bridge is None:
+                _show_alert_card(page, alert)
+                continue
+
+            async def deliver(current: BackgroundAlert = alert) -> None:
+                delivered = await bridge.push(current.title, current.body)
+                if not delivered:
+                    _show_alert_card(page, current)
+
+            page.run_task(deliver)
+
+    ui.use_effect(setup, [vm.alert_seq])
 
 
 def use_shortcuts(page: ui.Page, vm: TodoViewModel) -> None:

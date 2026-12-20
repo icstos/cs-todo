@@ -14,6 +14,10 @@ __all__ = [
     "CalendarMode",
     "Category",
     "FilterStatus",
+    "IntervalUnit",
+    "JobKind",
+    "RunStatus",
+    "ScheduleKind",
     "Section",
     "TaskStatus",
     "ToastTone",
@@ -24,8 +28,9 @@ __all__ = [
 class Section(StrEnum):
     """左侧子菜单：任务管理的三个分区。
 
-    顺序即界面顺序：清单 → 日历 → 占位页。``CALENDAR`` 夹在两者之间，因为
-    "今天要做什么"（清单）与"哪天要做什么"（日历）是同一件事的两种问法。
+    顺序即界面顺序：清单 → 日历 → 后台任务。``CALENDAR`` 夹在两者之间，因为
+    "今天要做什么"（清单）与"哪天要做什么"（日历）是同一件事的两种问法；
+    ``BACKGROUND`` 是定时提醒、脚本与周期刷新的调度中心。
     """
 
     TODAY = "today"
@@ -82,3 +87,34 @@ class ToastTone(StrEnum):
     INFO = "info"
     WARNING = "warning"
     ERROR = "error"
+
+
+class JobKind(StrEnum):
+    """后台任务的三种形态：通知提醒、定时脚本、周期数据刷新。"""
+
+    NOTIFY = "notify"
+    SCRIPT = "script"
+    REFRESH = "refresh"
+
+
+class ScheduleKind(StrEnum):
+    """后台任务的三种调度方式：间隔循环、每天定时、单次触发。"""
+
+    INTERVAL = "interval"
+    DAILY = "daily"
+    ONCE = "once"
+
+
+class IntervalUnit(StrEnum):
+    """间隔时长单位。"""
+
+    SECONDS = "seconds"
+    MINUTES = "minutes"
+    HOURS = "hours"
+
+
+class RunStatus(StrEnum):
+    """一次后台任务执行的结果。"""
+
+    SUCCESS = "success"
+    FAILED = "failed"

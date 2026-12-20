@@ -5,13 +5,24 @@
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import datetime
 from typing import Protocol, runtime_checkable
 
+from cs_todo.models.background import (
+    BackgroundEvent,
+    BackgroundJob,
+    BackgroundJobDraft,
+    BackgroundRun,
+)
 from cs_todo.models.state import TaskChanges, TaskDraft
 from cs_todo.models.task import Task
 
-__all__ = ["TaskService"]
+__all__ = ["BackgroundService", "RefreshAction", "TaskService"]
+
+#: 周期数据刷新动作：返回一句完成摘要（也允许是异步实现）。
+type RefreshAction = Callable[[], str | Awaitable[str]]
 
 
 @runtime_checkable
@@ -55,3 +66,54 @@ class TaskService(Protocol):
 
     def task_stats(self, tasks: Sequence[Task]) -> tuple[int, int]:
         """返回 ``(已完成数, 总数)``。"""
+
+
+@runtime_checkable
+class BackgroundService(Protocol):
+    """后台任务服务：持久化、调度、执行、通知与生命周期。"""
+
+    @property
+    def ready(self) -> bool:
+        """调度器是否已启动并可以接收新任务。"""
+
+    def initialize(self) -> None:
+        """初始化持久化存储（幂等）。"""
+
+    def bind_listener(self, listener: Callable[[BackgroundEvent], None] | None) -> None:
+        """绑定唯一事件监听者；传 ``None`` 解绑。"""
+
+    def set_refresh_action(self, action: RefreshAction | None) -> None:
+        """注册周期刷新要调用的数据重载动作。"""
+
+    def start(self, loop: asyncio.AbstractEventLoop) -> None:
+        """绑定事件循环、启动调度器并恢复持久化任务。"""
+
+    def shutdown(self) -> None:
+        """停止调度器、取消运行中的任务并清理子进程（幂等）。"""
+
+    def list_jobs(self) -> list[BackgroundJob]:
+        """返回全部后台任务。"""
+
+    def get_job(self, job_id: int) -> BackgroundJob | None:
+        """按 id 取后台任务。"""
+
+    def add_job(self, draft: BackgroundJobDraft) -> BackgroundJob:
+        """校验并新建后台任务，随后按规则注册到调度器。"""
+
+    def delete_job(self, job_id: int) -> bool:
+        """删除任务、停止调度并清掉运行记录。"""
+
+    def pause_job(self, job_id: int) -> BackgroundJob | None:
+        """暂停任务（持久化暂停态）。"""
+
+    def resume_job(self, job_id: int) -> BackgroundJob | None:
+        """恢复任务（重新排期）。"""
+
+    def run_now(self, job_id: int) -> bool:
+        """立刻手动执行一次（不改变原有调度）；已在运行返回 ``False``。"""
+
+    def list_runs(self, job_id: int | None = None, limit: int = 20) -> list[BackgroundRun]:
+        """按时间倒序返回运行记录。"""
+
+    def next_run(self, job_id: int) -> datetime | None:
+        """下一次触发时刻（本地 naive）；未排期返回 ``None``。"""

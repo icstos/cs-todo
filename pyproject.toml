@@ -6,6 +6,8 @@ requires-python = ">=3.12"
 dependencies = [
     # cs-ui 由本地环境提供（import ui），不在此声明，避免装到 PyPI 上的同名包。
     "sqlmodel>=0.0.21",
+    "apscheduler>=3.10,<4",
+    "flet-notifications>=1.2.0.dev0",
 ]
 
 [project.scripts]

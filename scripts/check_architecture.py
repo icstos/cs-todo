@@ -47,10 +47,10 @@ ALLOWED_PREFIXES: dict[str, tuple[str, ...]] = {
 #: 每层允许的第三方顶层包；标准库不限。
 ALLOWED_THIRD_PARTY: dict[str, tuple[str, ...]] = {
     "models": ("sqlmodel",),
-    "infra": ("sqlmodel",),
+    "infra": ("sqlmodel", "apscheduler", "tzlocal"),
     "service": (),
     "viewmodel": (),
-    "view": ("ui",),
+    "view": ("ui", "flet_notifications"),
 }
 
 STDLIB = set(sys.stdlib_module_names)

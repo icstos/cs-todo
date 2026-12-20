@@ -11,12 +11,24 @@
 """
 from __future__ import annotations
 
-from cs_todo.models.enums import Category, FilterStatus, TaskStatus
+from cs_todo.models.enums import (
+    Category,
+    FilterStatus,
+    IntervalUnit,
+    JobKind,
+    RunStatus,
+    ScheduleKind,
+    TaskStatus,
+)
 from cs_todo.models.quadrant import Level, Quadrant
 
 __all__ = [
     "CATEGORY_LABEL",
     "IMPORTANCE_LABEL",
+    "INTERVAL_UNIT_LABEL",
+    "JOB_KIND_LABEL",
+    "RUN_STATUS_LABEL",
+    "SCHEDULE_KIND_LABEL",
     "QUADRANT_HINT",
     "QUADRANT_LABEL",
     "QUADRANT_TRAIT",
@@ -65,4 +77,25 @@ TASK_STATUS_LABEL: dict[str, str] = {
 STATUS_LABEL: dict[str, str] = {
     FilterStatus.ALL.value: "全部",
     **TASK_STATUS_LABEL,
+}
+
+#: 后台任务：形态 / 调度方式 / 间隔单位 / 执行结果的中文标签。
+JOB_KIND_LABEL: dict[str, str] = {
+    JobKind.NOTIFY.value: "通知提醒",
+    JobKind.SCRIPT.value: "定时脚本",
+    JobKind.REFRESH.value: "数据刷新",
+}
+SCHEDULE_KIND_LABEL: dict[str, str] = {
+    ScheduleKind.INTERVAL.value: "间隔循环",
+    ScheduleKind.DAILY.value: "每天定时",
+    ScheduleKind.ONCE.value: "单次触发",
+}
+INTERVAL_UNIT_LABEL: dict[str, str] = {
+    IntervalUnit.SECONDS.value: "秒",
+    IntervalUnit.MINUTES.value: "分钟",
+    IntervalUnit.HOURS.value: "小时",
+}
+RUN_STATUS_LABEL: dict[str, str] = {
+    RunStatus.SUCCESS.value: "成功",
+    RunStatus.FAILED.value: "失败",
 }

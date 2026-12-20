@@ -19,6 +19,12 @@ from datetime import date, time
 from typing import TypedDict
 
 from cs_todo.models.agenda import CalendarDay, DayCell, YearMonth
+from cs_todo.models.background import (
+    BackgroundJob,
+    BackgroundRun,
+    BackgroundView,
+    JobRuntime,
+)
 from cs_todo.models.enums import (
     CalendarMode,
     Category,
@@ -78,6 +84,14 @@ class AppState:
     #: 正在看的那一天（点格子里的「+N 更多」或格子空白处打开）；``None`` = 没开
     calendar_open: date | None = None
     detail_id: int | None = None
+    #: 后台任务：持久化任务列表、运行时进度、筛选与三个对话框的目标。
+    background_jobs: tuple[BackgroundJob, ...] = ()
+    background_runtime: tuple[JobRuntime, ...] = ()
+    background_filter: str = "all"
+    background_form_open: bool = False
+    background_delete_id: int | None = None
+    background_history_id: int | None = None
+    background_runs: tuple[BackgroundRun, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +235,7 @@ class ViewState:
     delete_subtasks: int
     calendar: CalendarView
     detail: TaskDetail | None
+    background: BackgroundView
 
 
 @dataclass(frozen=True, slots=True)

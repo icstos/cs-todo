@@ -23,14 +23,26 @@ from cs_todo.models.agenda import (
     week_start,
     year_months,
 )
+from cs_todo.models.background import (
+    BackgroundAlert,
+    BackgroundEvent,
+    BackgroundEventKind,
+    BackgroundJob,
+    BackgroundJobDraft,
+    BackgroundJobView,
+    BackgroundRun,
+    BackgroundView,
+    JobRuntime,
+)
 from cs_todo.models.enums import (
+    JobKind,
     CalendarMode,
     Section,
     TaskStatus,
     ToastTone,
     ViewMode,
 )
-from cs_todo.models.errors import InvalidTaskError
+from cs_todo.models.errors import InvalidScheduleError, InvalidTaskError
 from cs_todo.models.events import Shortcut
 from cs_todo.models.hierarchy import (
     arrange,
@@ -52,7 +64,7 @@ from cs_todo.models.state import (
     ViewState,
 )
 from cs_todo.models.task import Task
-from cs_todo.service.ports import TaskService
+from cs_todo.service.ports import BackgroundService, TaskService
 from cs_todo.viewmodel.base import ViewModel
 
 __all__ = ["TodoViewModelImpl", "build_rows", "group_quadrants"]
@@ -131,10 +143,51 @@ def group_quadrants(rows: Sequence[TaskRow]) -> tuple[QuadrantGroup, ...]:
 class TodoViewModelImpl(ViewModel[AppState]):
     """具体视图模型。只依赖服务端口，不依赖任何 UI 类型。"""
 
-    def __init__(self, service: TaskService) -> None:
+    def __init__(
+        self,
+        service: TaskService,
+        background: BackgroundService | None = None,
+    ) -> None:
         super().__init__(AppState())
         self._service = service
+        self._background = background
         self._view_cache: ViewState | None = None
+        self._alerts: list[BackgroundAlert] = []
+        self._alert_seq = 0
+        if background is not None:
+            background.bind_listener(self._on_background_event)
+            background.set_refresh_action(self._refresh_data)
+
+    # ------------------------------------------------------------------ 后台提醒队列
+    @property
+    def alert_seq(self) -> int:
+        """最近一条后台提醒的序号（视图用它作为播报副作用的依赖）。"""
+        return self._alert_seq
+
+    def claim_alerts(self) -> tuple[BackgroundAlert, ...]:
+        """取走尚未播报的后台提醒；重复调用不会重放。"""
+        claimed = tuple(self._alerts)
+        self._alerts.clear()
+        return claimed
+
+    def _enqueue_alert(
+        self,
+        title: str,
+        body: str,
+        tone: ToastTone = ToastTone.INFO,
+        job_id: int | None = None,
+    ) -> None:
+        """挂一条需要视图分渠道播报的后台提醒。"""
+        self._alert_seq += 1
+        self._alerts.append(
+            BackgroundAlert(
+                seq=self._alert_seq,
+                title=title,
+                body=body,
+                tone=tone,
+                job_id=job_id,
+            )
+        )
 
     # ------------------------------------------------------------------ 派生状态
     @property
@@ -247,12 +300,81 @@ class TodoViewModelImpl(ViewModel[AppState]):
                     if detail is not None
                     else None
                 ),
+                background=self._background_projection(),
             )
         return self._view_cache
 
     def _find(self, task_id: int) -> Task | None:
         """从内存快照找任务，避免渲染期再打一次数据库。"""
         return next((task for task in self._state.tasks if task.id == task_id), None)
+
+    def _find_background(self, job_id: int | None) -> BackgroundJob | None:
+        """从内存快照找后台任务。"""
+        if job_id is None:
+            return None
+        return next(
+            (job for job in self._state.background_jobs if job.id == job_id), None
+        )
+
+    def _next_run_for(self, job: BackgroundJob) -> datetime | None:
+        """向调度器查询某任务的下次触发时刻；暂停 / 已完成 / 无服务时返回 ``None``。"""
+        if (
+            job.id is None
+            or job.finished
+            or job.paused
+            or self._background is None
+        ):
+            return None
+        try:
+            return self._background.next_run(job.id)
+        except Exception:  # noqa: BLE001 - 查询失败只影响展示，不能让界面崩
+            return None
+
+    def _background_projection(self) -> BackgroundView:
+        """把后台任务原始状态 + 运行时 + 下次触发时刻合成只读投影。"""
+        state = self._state
+        runtimes = {runtime.job_id: runtime for runtime in state.background_runtime}
+        all_views = tuple(
+            BackgroundJobView(
+                job=job,
+                runtime=runtimes.get(job.id, JobRuntime(job_id=job.id)),
+                next_run_at=self._next_run_for(job),
+            )
+            for job in state.background_jobs
+            if job.id is not None
+        )
+        shown = (
+            all_views
+            if state.background_filter == "all"
+            else tuple(
+                view
+                for view in all_views
+                if view.job.kind == state.background_filter
+            )
+        )
+        return BackgroundView(
+            jobs=shown,
+            filter=state.background_filter,
+            total=len(all_views),
+            running=sum(1 for view in all_views if view.runtime.running),
+            paused=sum(
+                1
+                for view in all_views
+                if view.job.paused and not view.job.finished and not view.runtime.running
+            ),
+            scheduler_ready=bool(
+                self._background is not None and self._background.ready
+            ),
+            form_open=state.background_form_open,
+            delete_id=state.background_delete_id,
+            delete_target=self._find_background(state.background_delete_id),
+            history_target=self._find_background(state.background_history_id),
+            history_runs=(
+                state.background_runs
+                if state.background_history_id is not None
+                else ()
+            ),
+        )
 
     def _flush(self) -> None:
         """状态变更后作废派生缓存并通知视图。"""
@@ -263,10 +385,307 @@ class TodoViewModelImpl(ViewModel[AppState]):
         """从服务重新读取任务（失败回滚路径）。"""
         self._state = replace(self._state, tasks=tuple(self._service.list_tasks()))
 
+    # ------------------------------------------------------------------ 后台任务
+    def _reload_background_jobs(self) -> None:
+        """从服务重新读取后台任务，并清掉已不存在任务的运行时进度。"""
+        if self._background is None:
+            self._set(background_jobs=(), background_runtime=())
+            return
+        try:
+            jobs = tuple(self._background.list_jobs())
+        except Exception:  # noqa: BLE001 - 读取失败保留旧快照
+            jobs = self._state.background_jobs
+        alive = {job.id for job in jobs}
+        runtime = tuple(
+            item for item in self._state.background_runtime if item.job_id in alive
+        )
+        self._set(background_jobs=jobs, background_runtime=runtime)
+
+    def _refresh_data(self) -> str:
+        """周期数据刷新：重新载入任务与后台任务快照并返回完成摘要。"""
+        self._reload_tasks()
+        self._reload_background_jobs()
+        self._flush()
+        return f"已刷新 {len(self._state.tasks)} 条任务"
+
+    def _set_runtime(self, runtime: JobRuntime) -> None:
+        """替换某个任务的运行时进度快照。"""
+        others = tuple(
+            item
+            for item in self._state.background_runtime
+            if item.job_id != runtime.job_id
+        )
+        self._set(background_runtime=others + (runtime,))
+
+    def _reload_background_runs(self, job_id: int) -> None:
+        """刷新历史对话框里的运行记录。"""
+        if self._background is None:
+            return
+        try:
+            runs = tuple(self._background.list_runs(job_id, 20))
+        except Exception:  # noqa: BLE001
+            runs = ()
+        self._set(background_runs=runs)
+
+    def _on_background_event(self, event: BackgroundEvent) -> None:
+        """接收服务事件：更新运行时进度、刷新列表并产生提醒。"""
+        if event.kind is BackgroundEventKind.STARTED:
+            if event.job_id is not None:
+                self._set_runtime(
+                    JobRuntime(
+                        job_id=event.job_id,
+                        running=True,
+                        progress=0.0,
+                        message=event.message or "开始执行",
+                    )
+                )
+                self._flush()
+            return
+        if event.kind is BackgroundEventKind.PROGRESS:
+            if event.job_id is not None:
+                self._set_runtime(
+                    JobRuntime(
+                        job_id=event.job_id,
+                        running=True,
+                        progress=event.progress,
+                        message=event.message,
+                    )
+                )
+                self._flush()
+            return
+        if event.kind in (BackgroundEventKind.SUCCEEDED, BackgroundEventKind.FAILED):
+            job_id = event.job_id
+            if job_id is not None:
+                self._set(
+                    background_runtime=tuple(
+                        item
+                        for item in self._state.background_runtime
+                        if item.job_id != job_id
+                    )
+                )
+            self._reload_background_jobs()
+            job = self._find_background(job_id)
+            if event.kind is BackgroundEventKind.SUCCEEDED:
+                if job is not None and job.kind == JobKind.NOTIFY.value:
+                    self._enqueue_alert(
+                        job.name,
+                        job.message.strip() or "时间到啦",
+                        ToastTone.INFO,
+                        job.id,
+                    )
+                elif job is not None and job.kind == JobKind.SCRIPT.value:
+                    summary = (
+                        event.message.strip()
+                        or job.last_message.strip()
+                        or "执行完成"
+                    )
+                    self._enqueue_alert(
+                        "脚本执行成功",
+                        f"{job.name} · {summary}",
+                        ToastTone.SUCCESS,
+                        job.id,
+                    )
+                # 周期刷新成功只更新状态文本，不反复弹提醒
+            else:
+                name = job.name if job is not None else "后台任务"
+                detail = event.message.strip() or (
+                    job.last_message.strip() if job is not None else ""
+                )
+                self._enqueue_alert(
+                    "后台任务执行失败",
+                    f"{name}：{detail or '未知错误'}",
+                    ToastTone.ERROR,
+                    job.id if job is not None else job_id,
+                )
+            if job_id is not None and self._state.background_history_id == job_id:
+                self._reload_background_runs(job_id)
+            self._flush()
+            return
+        # CHANGED：任务列表 / 暂停状态发生变化
+        self._reload_background_jobs()
+        self._flush()
+
+    def set_background_filter(self, value: str) -> None:
+        """切换后台任务类型筛选。"""
+        if value not in {
+            "all",
+            JobKind.NOTIFY.value,
+            JobKind.SCRIPT.value,
+            JobKind.REFRESH.value,
+        }:
+            value = "all"
+        if value != self._state.background_filter:
+            self._set(background_filter=value)
+            self._flush()
+
+    def open_background_form(self) -> None:
+        """打开新建后台任务对话框。"""
+        if self._background is None:
+            self._notify("后台任务服务未就绪", ToastTone.ERROR)
+            self._flush()
+            return
+        self._set(
+            background_form_open=True,
+            background_delete_id=None,
+            background_history_id=None,
+        )
+        self._flush()
+
+    def close_background_form(self) -> None:
+        """关闭新建后台任务对话框。"""
+        if not self._state.background_form_open:
+            return
+        self._set(background_form_open=False)
+        self._flush()
+
+    def create_background_task(self, draft: BackgroundJobDraft) -> None:
+        """提交新建后台任务；校验失败留在对话框里提示。"""
+        if self._background is None:
+            self._notify("后台任务服务未就绪", ToastTone.ERROR)
+            self._flush()
+            return
+        try:
+            job = self._background.add_job(draft)
+        except InvalidScheduleError as error:
+            self._notify(str(error) or "请检查任务配置", ToastTone.INFO)
+            self._flush()
+            return
+        except Exception:  # noqa: BLE001
+            self._notify("创建失败，请重试", ToastTone.ERROR)
+            self._flush()
+            return
+        self._reload_background_jobs()
+        self._set(background_form_open=False)
+        self._notify(f"后台任务「{job.name}」已创建", ToastTone.SUCCESS)
+        self._flush()
+
+    def request_background_delete(self, job_id: int) -> None:
+        """请求删除后台任务（只打开确认框）。"""
+        if self._find_background(job_id) is None:
+            return
+        self._set(
+            background_delete_id=job_id,
+            background_form_open=False,
+            background_history_id=None,
+        )
+        self._flush()
+
+    def cancel_background_delete(self) -> None:
+        """取消删除后台任务。"""
+        if self._state.background_delete_id is None:
+            return
+        self._set(background_delete_id=None)
+        self._flush()
+
+    def confirm_background_delete(self) -> None:
+        """确认删除后台任务。"""
+        job_id = self._state.background_delete_id
+        if job_id is None:
+            return
+        target = self._find_background(job_id)
+        if self._background is None:
+            self._set(background_delete_id=None)
+            self._flush()
+            return
+        try:
+            deleted = self._background.delete_job(job_id)
+        except Exception:  # noqa: BLE001
+            self._set(background_delete_id=None)
+            self._notify("删除失败，请重试", ToastTone.ERROR)
+            self._flush()
+            return
+        self._set(background_delete_id=None)
+        if not deleted:
+            self._reload_background_jobs()
+            self._notify("删除失败，请重试", ToastTone.ERROR)
+            self._flush()
+            return
+        self._reload_background_jobs()
+        self._notify(
+            f"已删除「{target.name if target is not None else '后台任务'}」",
+            ToastTone.SUCCESS,
+        )
+        self._flush()
+
+    def toggle_background_pause(self, job_id: int) -> None:
+        """暂停 / 恢复后台任务。"""
+        job = self._find_background(job_id)
+        if job is None or job.finished or self._background is None:
+            return
+        try:
+            if job.paused:
+                self._background.resume_job(job_id)
+                message = f"已恢复「{job.name}」"
+            else:
+                self._background.pause_job(job_id)
+                message = f"已暂停「{job.name}」"
+        except InvalidScheduleError as error:
+            self._notify(str(error), ToastTone.INFO)
+            self._flush()
+            return
+        except Exception:  # noqa: BLE001
+            self._notify("操作失败，请重试", ToastTone.ERROR)
+            self._flush()
+            return
+        self._reload_background_jobs()
+        self._notify(message, ToastTone.SUCCESS)
+        self._flush()
+
+    def run_background_now(self, job_id: int) -> None:
+        """立刻手动运行一次后台任务。"""
+        job = self._find_background(job_id)
+        if job is None or self._background is None:
+            return
+        try:
+            started = self._background.run_now(job_id)
+        except InvalidScheduleError as error:
+            self._notify(str(error), ToastTone.INFO)
+            self._flush()
+            return
+        except Exception:  # noqa: BLE001
+            self._notify("启动失败，请重试", ToastTone.ERROR)
+            self._flush()
+            return
+        self._notify(
+            f"已开始运行「{job.name}」" if started else "任务正在运行中",
+            ToastTone.INFO,
+        )
+        self._flush()
+
+    def open_background_history(self, job_id: int) -> None:
+        """打开某条后台任务的运行记录对话框。"""
+        if self._find_background(job_id) is None:
+            return
+        self._reload_background_runs(job_id)
+        self._set(
+            background_history_id=job_id,
+            background_form_open=False,
+            background_delete_id=None,
+        )
+        self._flush()
+
+    def close_background_history(self) -> None:
+        """关闭运行记录对话框。"""
+        if self._state.background_history_id is None:
+            return
+        self._set(background_history_id=None, background_runs=())
+        self._flush()
+
+    def shutdown_background(self) -> None:
+        """窗口关闭时停止后台调度与服务（幂等，出错也不阻塞关闭）。"""
+        if self._background is None:
+            return
+        try:
+            self._background.shutdown()
+        except Exception:  # noqa: BLE001 - 关闭路径不能因为清理失败卡住
+            pass
+
     # ------------------------------------------------------------------ 生命周期
     def bootstrap(self) -> None:
-        """首次装载任务；在视图挂载前调用，首帧即为最终数据。"""
+        """首次装载任务与后台任务；在视图挂载前调用，首帧即为最终数据。"""
         self._set(tasks=tuple(self._service.list_tasks()))
+        if self._background is not None:
+            self._reload_background_jobs()
         self._flush()
 
     # ------------------------------------------------------------------ 子菜单
@@ -285,6 +704,9 @@ class TodoViewModelImpl(ViewModel[AppState]):
                 calendar_anchor=date.today(),
                 calendar_open=None,
             )
+        elif section is Section.BACKGROUND:
+            self._reload_background_jobs()
+            self._set(section=section, detail_id=None, calendar_open=None)
         else:
             self._set(section=section, detail_id=None, calendar_open=None)
         self._flush()
@@ -677,7 +1099,13 @@ class TodoViewModelImpl(ViewModel[AppState]):
     def handle_escape(self) -> None:
         """Esc 逐层退出：表单 → 确认框 → 清空搜索。"""
         state = self._state
-        if state.form_open:
+        if state.background_form_open:
+            self.close_background_form()
+        elif state.background_delete_id is not None:
+            self.cancel_background_delete()
+        elif state.background_history_id is not None:
+            self.close_background_history()
+        elif state.form_open:
             self.close_form()
         elif state.delete_id is not None:
             self.cancel_delete()

@@ -5,8 +5,12 @@
 """
 from __future__ import annotations
 
-__all__ = ["InvalidTaskError"]
+__all__ = ["InvalidScheduleError", "InvalidTaskError"]
 
 
 class InvalidTaskError(ValueError):
     """提交的任务数据不满足业务约束（如标题为空）。"""
+
+
+class InvalidScheduleError(ValueError):
+    """提交的后台任务配置不满足业务约束（缺字段 / 时刻已过等）。"""

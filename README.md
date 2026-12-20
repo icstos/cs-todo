@@ -15,9 +15,8 @@ structure where the UI never touches the database and the business rules never t
 
 ## What it does
 
-- **Three sections** — the left sub-menu switches between «今日任务», «日历» and «后台任务»; the
-  last one is deliberately an empty page for now, while the first two are two ways to read the same
-  tasks: a list, and a month.
+- **Three sections** — the left sub-menu switches between «今日任务», «日历» and «后台任务»:
+  two ways to read the same tasks (a list and a month), plus a scheduler centre for background work.
 - **Importance × urgency, not a single priority** — two dimensions of two steps each (important or
   not, urgent or not) cross into the Eisenhower quadrants, and each quadrant is named after what you
   should do: **立即做** (do now), **计划做** (schedule), **委托做** (delegate), **稍后做** (later).
@@ -64,6 +63,16 @@ structure where the UI never touches the database and the business rules never t
   chips a cell holds — and how tall a year cell is — comes from the measured size, so shrinking the
   window never clips a task. Tasks with neither a due date nor a finish belong to no day; the header
   says how many.
+- **Background tasks that keep watch** — a unified scheduler built on `AsyncIOScheduler` bound to
+  the page event loop. Four scenarios: **interval reminders** (every N seconds / minutes / hours),
+  **one-shot reminders** (pick an exact date and time), **scheduled scripts** (path + arguments,
+  with interval / daily / once rules) and **periodic data refresh** (reloads tasks and calendar
+  data). Each row shows live status text, the next run time and a progress bar while running;
+  create, delete, pause, resume, run-now, filter by kind and inspect run history on one page.
+  Jobs persist in SQLite and are restored on restart; a failing job records the error and raises a
+  failure alert without affecting the others. Foreground reminders use cs-ui `Notification` cards,
+  while a blurred or minimised window switches to `flet-notifications` desktop notifications.
+  Closing the window automatically calls the scheduler `shutdown` and cleans up child processes.
 - **Create and edit in a dialog** — the title is required (an empty one is rejected with a gentle
   hint); importance defaults to important, urgency to not urgent (that is the plan quadrant),
   category to work. Coming from a parent, the form opens with a read-only «父任务» row on top.
@@ -98,7 +107,8 @@ structure where the UI never touches the database and the business rules never t
 - Python ≥ 3.12
 - **cs-ui**, importable as `ui`, in the same environment. It pulls in `flet` and `flet-charts`;
   this project never imports flet directly.
-- `sqlmodel` (declared in `pyproject.toml`)
+- `sqlmodel`, `apscheduler` and `flet-notifications` (declared in `pyproject.toml`; the
+  notifications extension should match the flet 1.2 series used by cs-ui)
 
 ## Run
 
@@ -159,6 +169,12 @@ dragged into place. A legacy one-dimensional `priority` is converted on the firs
 (high → important and urgent, medium → important, low → neither) and then dropped. New tasks land at
 the top of the list.
 
+Two more tables map background work: `background_jobs` holds the name, kind, schedule rule,
+paused / finished flags and last result; `background_runs` keeps each execution's time, outcome,
+summary and output. One-shot `run_at` and daily times are local wall-clock values (the same
+convention as due times). On restart unfinished interval / daily jobs are rescheduled, paused jobs
+stay paused, and a one-shot job whose grace period has passed is marked «已错过计划时间».
+
 ## Project layout
 
 ```
@@ -167,15 +183,16 @@ cs-todo/
 ├── pyproject.toml           # src layout, `cs-todo` console script
 ├── scripts/
 │   ├── check_architecture.py# AST guard for layers and annotations
-│   └── test_due_time.py     # due-time rules: pure functions + migration & storage round-trip
+│   ├── test_due_time.py     # due-time rules: pure functions + migration & storage round-trip
+│   └── test_background.py   # background jobs: rules, persistence, async schedule & restore
 └── src/cs_todo/
     ├── bootstrap.py         # composition root: the only place that wires classes
     ├── _paths.py            # project root / database / assets paths
-    ├── models/              # Task, enums, quadrants, hierarchy, due rules, agenda, labels, state
-    ├── infra/               # TaskRepository port + SQLite implementation
-    ├── service/             # TaskService port + validation, filtering, stats
+    ├── models/              # Task, background jobs, enums, quadrants, due rules, agenda, state
+    ├── infra/               # repository ports + SQLite stores + APScheduler async adapter
+    ├── service/             # task / background ports + validation, filtering, async execution
     ├── viewmodel/           # pure-Python ViewModel + TodoViewModelImpl
-    └── view/                # cs-ui components, design tokens, hooks, formatting, due selector
+    └── view/                # cs-ui components, tokens, hooks, desktop notifications, background page
 ```
 
 Dependencies only ever point one way:
@@ -197,21 +214,26 @@ else. The view model holds immutable state and publishes a single callback; the 
 ```bash
 python scripts/check_architecture.py   # static layering + annotation guard
 python scripts/test_due_time.py        # due-time rule table + legacy migration + storage round-trip
+python scripts/test_background.py      # background jobs: rules / persistence / async schedule & restore
 ```
 
 The first is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
 high layers import only ports, that nothing does a dynamic import, that only `view/` touches `ui`,
-and that every function is fully annotated. Currently: **5 layers / 44 modules, all green.**
-The second runs 53 assertions against a throwaway SQLite file (default time, minute flooring, the
-three overdue tiers, the date-only / timed wording tables, calendar placement, write contract) in a
-few dozen milliseconds; its exit code is the verdict and your real data is never touched.
+and that every function is fully annotated. Currently: **5 layers / 51 modules, all green.**
+`test_due_time.py` runs 53 assertions against a throwaway SQLite file (default time, minute
+flooring, the three overdue tiers, wording tables, calendar placement, write contract).
+`test_background.py` runs 76 assertions with temporary databases and scripts (rule validation,
+script commands, persistence, interval reminders, script success / failure, periodic refresh,
+pause / resume, restart restore, failure isolation, shutdown cleanup and view-model events); its
+exit code is the verdict and your real data is never touched.
 
 ## Small notes
 
 - The design is light-mode only on purpose — one defined look beats half-finished theming. The brand
   color and window geometry live in `src/cs_todo/view/design.py`.
-- «后台任务» is a placeholder page by design: it shows a short explanation and deliberately offers
-  no create button, so an empty page never looks broken.
+- Background scheduling uses only `AsyncIOScheduler` bound to `page.loop`, so every callback runs
+  on the main-thread event loop; scripts always run through `asyncio.create_subprocess_*` and never
+  block the UI.
 - Display text for importance / urgency / quadrant / category / status lives in
   `src/cs_todo/models/constants.py`; both the pills on screen and the search index read the same
   dictionary, so they cannot drift apart.

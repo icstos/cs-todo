@@ -18,7 +18,7 @@ from __future__ import annotations
 import ui
 
 from cs_todo.models.constants import CATEGORY_LABEL
-from cs_todo.models.enums import Category
+from cs_todo.models.enums import Category, JobKind
 from cs_todo.models.quadrant import Quadrant
 
 __all__ = [
@@ -31,6 +31,8 @@ __all__ = [
     "CATEGORY_ICON",
     "DUE_COLOR",
     "DUE_ICON",
+    "JOB_KIND_COLOR",
+    "JOB_KIND_ICON",
     "QUADRANT_COLOR",
     "QUADRANT_FILL",
     "QUADRANT_ICON",
@@ -144,6 +146,18 @@ QUADRANT_ICON: dict[str, str] = {
     Quadrant.SCHEDULE.value: ui.Icons.EVENT_AVAILABLE,
     Quadrant.DELEGATE.value: ui.Icons.PEOPLE_ALT_OUTLINED,
     Quadrant.LATER.value: ui.Icons.SNOOZE,
+}
+
+#: 后台任务：三种形态各有一支色与图标（通知=主色、脚本=第三色、刷新=完成绿）。
+JOB_KIND_COLOR: dict[str, str] = {
+    JobKind.NOTIFY.value: ui.Colors.PRIMARY,
+    JobKind.SCRIPT.value: ui.Colors.TERTIARY,
+    JobKind.REFRESH.value: SUCCESS_TEXT,
+}
+JOB_KIND_ICON: dict[str, str] = {
+    JobKind.NOTIFY.value: ui.Icons.NOTIFICATIONS_ACTIVE_OUTLINED,
+    JobKind.SCRIPT.value: ui.Icons.TERMINAL,
+    JobKind.REFRESH.value: ui.Icons.SYNC,
 }
 
 #: 分类：用主题角色而不是手抄色值，明暗主题下保持同一族性格。

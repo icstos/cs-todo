@@ -8,8 +8,8 @@
 （按重要 × 紧急分格）。切换只动 ``state.view_mode``，两种视图都在同一次渲染里由
 状态决定，不做命令式的显隐切换。
 
-三个分区各有一页：今日任务（清单）、日历（按天）、后台任务（占位）。日历页自己
-带一个详情对话框，外壳只负责把状态与回调递过去。
+三个分区各有一页：今日任务（清单）、日历（按天）、后台任务（定时调度中心）。
+日历页与后台任务页各自带对话框，外壳只负责把状态与回调递过去。
 """
 from __future__ import annotations
 
@@ -29,7 +29,14 @@ from cs_todo.view.design import (
 from cs_todo.view.calendar import CalendarActions, CalendarPage
 from cs_todo.view.filter_bar import FilterBar
 from cs_todo.view.formatting import format_today
-from cs_todo.view.hooks import use_notices, use_shortcuts, use_vm
+from cs_todo.view.background import BackgroundActions, BackgroundPage
+from cs_todo.view.hooks import (
+    use_background_alerts,
+    use_notices,
+    use_shortcuts,
+    use_vm,
+    use_window_lifecycle,
+)
 from cs_todo.view.progress import CompletionRing
 from cs_todo.view.dragdrop import DRAG_GROUP, DropIntent, dragged_task_id
 from cs_todo.view.quadrants import QuadrantBoard
@@ -40,7 +47,7 @@ from cs_todo.view.task_form import DueBuffer, FormRegistry, TaskForm
 from cs_todo.view.task_item import TaskRowItem
 from cs_todo.viewmodel.ports import TodoViewModel
 
-__all__ = ["App", "background_placeholder", "view_switch"]
+__all__ = ["App", "view_switch"]
 
 #: 视图切换的两个选项：顺序即"默认在前"的直觉顺序（列表 → 四象限）。
 _VIEW_MODES: tuple[tuple[str, str, ui.IconData], ...] = (
@@ -55,36 +62,6 @@ def view_switch(mode: ViewMode, on_change: Callable[[ViewMode], None]) -> ui.Con
         _VIEW_MODES,
         selected=mode.value,
         on_change=lambda value: on_change(ViewMode(value)),
-    )
-
-
-def background_placeholder() -> ui.Control:
-    """后台任务占位：内容暂为空，只给一句明确的说明，不暴露新建入口。"""
-    return ui.Container(
-        expand=True,
-        alignment=ui.Alignment.CENTER,
-        content=ui.Column(
-            controls=[
-                ui.Icon(
-                    ui.Icons.HOURGLASS_TOP,
-                    size=ui.ICON_SIZE["lg"],
-                    color=TEXT_MUTED,
-                ),
-                ui.Text(
-                    "后台任务",
-                    size=ui.FONT_SIZE["title"],
-                    weight=ui.FontWeight.W_600,
-                    color=TEXT_PRIMARY,
-                ),
-                ui.Text(
-                    "内容暂为空",
-                    size=ui.FONT_SIZE["small"],
-                    color=TEXT_SECONDARY,
-                ),
-            ],
-            spacing=ui.SPACE["2"],
-            horizontal_alignment=ui.CrossAxisAlignment.CENTER,
-        ),
     )
 
 
@@ -137,6 +114,8 @@ def App(*, vm: TodoViewModel) -> ui.Control:
     use_vm(vm, set_revision)
     use_notices(page, vm)
     use_shortcuts(page, vm)
+    focus = use_window_lifecycle(page, vm)
+    use_background_alerts(page, vm, focus)
 
     state = vm.view
     form_registry: FormRegistry = ui.use_ref(dict).current
@@ -459,7 +438,22 @@ def App(*, vm: TodoViewModel) -> ui.Control:
             ),
         )
     else:
-        content = background_placeholder()
+        content = BackgroundPage(
+            background=state.background,
+            actions=BackgroundActions(
+                set_filter=vm.set_background_filter,
+                open_form=vm.open_background_form,
+                close_form=vm.close_background_form,
+                create=vm.create_background_task,
+                toggle_pause=vm.toggle_background_pause,
+                run_now=vm.run_background_now,
+                request_delete=vm.request_background_delete,
+                cancel_delete=vm.cancel_background_delete,
+                confirm_delete=vm.confirm_background_delete,
+                open_history=vm.open_background_history,
+                close_history=vm.close_background_history,
+            ),
+        )
     return ui.Row(
         expand=True,
         spacing=0,
