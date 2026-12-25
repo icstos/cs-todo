@@ -168,16 +168,8 @@ CATEGORY_COLOR: dict[str, str] = {
 }
 CATEGORY_ICON: dict[str, str] = {
     Category.WORK.value: ui.Icons.WORK_OUTLINED,
-    Category.STUDY.value: (
-        ui.Icons.SCHOOL_OUTLINED
-        if hasattr(ui.Icons, "SCHOOL_OUTLINED")
-        else ui.Icons.SCHOOL
-    ),
-    Category.LIFE.value: (
-        ui.Icons.HOME_OUTLINED
-        if hasattr(ui.Icons, "HOME_OUTLINED")
-        else ui.Icons.HOME
-    ),
+    Category.STUDY.value: ui.Icons.SCHOOL_OUTLINED,
+    Category.LIFE.value: ui.Icons.HOME_OUTLINED,
 }
 
 #: 截止日徽标：逾期是"要抓紧"，用 danger 文字档；今天 / 明天是提醒，用 warning；

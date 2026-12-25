@@ -90,8 +90,8 @@
 ## 环境要求
 
 - Python ≥ 3.12
-- 同一环境里能 `import ui` 的 **cs-ui** —— flet 与 flet-charts 由它带入，
-  本项目不直接依赖 flet
+- 同一环境里能 `import ui` 的 **cs-ui ≥ 1.2.0**（flet 1.2.0 正式版基线）——
+  flet 与 flet-charts 由它带入，本项目不直接依赖 flet
 - `sqlmodel`、`apscheduler`、`flet-notifications`（均已在 `pyproject.toml` 声明；
   `flet-notifications` 需与 cs-ui 使用的 flet 1.2 系列匹配）
 
@@ -158,9 +158,11 @@ python main.py                 # 或者用命令行入口：cs-todo
 ```
 cs-todo/
 ├── main.py                  # 薄入口：sys.path 引导 + run()
+├── AGENTS.md                # 开发者 / AI Agent 的项目导航与红线
 ├── pyproject.toml           # src 布局，命令行入口 `cs-todo`
 ├── scripts/
 │   ├── check_architecture.py# 分层与注解的 AST 守卫
+│   ├── test_ui_contract.py  # cs-ui 1.2 契约（版本 / API / 弃用写法 / 新语义）
 │   ├── test_due_time.py     # 截止时间规则自检（纯函数 + 迁移与存储往返）
 │   └── test_background.py   # 后台任务自检（规则 / 持久化 / 异步调度与恢复）
 └── src/cs_todo/
@@ -190,16 +192,20 @@ view ──▶ viewmodel ──▶ service ──▶ infra
 
 ```bash
 python scripts/check_architecture.py   # 分层与注解静态检查
+python scripts/test_ui_contract.py     # cs-ui 1.2 / flet 1.2 契约检查
 python scripts/test_due_time.py        # 截止时间规则表 + 旧库迁移 + 存储往返
 python scripts/test_background.py      # 后台任务：规则 / 持久化 / 异步调度与恢复
 ```
 
-前者是纯静态 AST 检查，不用启动窗口：单向依赖、上层只依赖端口、无动态导入、
-只有 `view/` 碰 `ui`、所有函数都有完整类型注解。当前结果：**5 层 / 51 个模块，全部通过。**
-`test_due_time.py` 用临时 SQLite 文件跑 53 条断言（默认时刻、分钟规整、逾期三档、只到日期 /
-到分钟两套文案、日历落位、写入契约）；`test_background.py` 用临时数据库与临时脚本跑 76 条
-断言（规则校验、脚本命令、持久化级联、间隔通知、脚本成功与失败、周期刷新、暂停恢复、重启
-恢复、失败隔离、关闭清理与视图模型事件），不碰真实数据，退出码即结论。
+`check_architecture.py` 是纯静态 AST 检查，不用启动窗口：单向依赖、上层只依赖端口、
+无动态导入、只有 `view/` 碰 `ui`、所有函数都有完整类型注解。当前结果：**5 层 / 51 个模块，全部通过。**
+`test_ui_contract.py` 跑 19 条断言：cs-ui / flet 的 1.2 版本基线、源码用到的 `ui` 公共名字
+是否齐全、已弃用的输入框边框写法与旧下拉/表格入口是否回流，以及 `SegmentedButton` 的 set
+语义、悬停载荷归一、键盘枚举归一、日历回调与时刻下拉宽度。`test_due_time.py` 用临时 SQLite
+文件跑 53 条断言（默认时刻、分钟规整、逾期三档、只到日期 / 到分钟两套文案、日历落位、写入
+契约）；`test_background.py` 用临时数据库与临时脚本跑 76 条断言（规则校验、脚本命令、持久化
+级联、间隔通知、脚本成功与失败、周期刷新、暂停恢复、重启恢复、失败隔离、关闭清理与视图
+模型事件），不碰真实数据，退出码即结论。
 
 ## 几个小约定
 
@@ -214,6 +220,9 @@ python scripts/test_background.py      # 后台任务：规则 / 持久化 / 异
 - 字体只从 cs-ui 下发，项目里不再自己声明：随包的阿里巴巴普惠体（带平台回退链）经主题
   一次性生效，cs-ui 交给 Flutter 的每个文字样式都自己带着字体族 —— `TextStyle` 是整体替换
   而不是合并，只写字号不写族名的样式会静默退回系统字体。
+- 面向 AI Agent 与开发者的项目导航、红线与验证流程见 [AGENTS.md](AGENTS.md)。cs-ui 1.2.0
+  适配口径（分段选择是 `set`、悬停/键盘归一、输入框只走状态字典描边、`SelectBox` 宽度下限）
+  由 `scripts/test_ui_contract.py` 守住。
 
 
 内容由AI生成

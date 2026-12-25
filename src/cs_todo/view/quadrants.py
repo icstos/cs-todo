@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import ui
+from ui.core.events import truthy
 
 from cs_todo.models.constants import (
     QUADRANT_HINT,
@@ -38,7 +39,6 @@ from cs_todo.models.constants import (
 from cs_todo.models.enums import TaskStatus
 from cs_todo.models.quadrant import Quadrant
 from cs_todo.models.state import QuadrantGroup, TaskRow
-from cs_todo.models.task import Task
 from cs_todo.view.badges import badge, due_badge, progress_badge
 from cs_todo.view.design import (
     CATEGORY_COLOR,
@@ -387,7 +387,7 @@ def QuadrantRow(
     is_completed = task.status == TaskStatus.COMPLETED.value
 
     def handle_hover(event: ui.HoverEvent) -> None:
-        value = str(getattr(event, "data", "")).lower() == "true"
+        value = truthy(event.data)
         if value != hovered:
             set_hovered(value)
 

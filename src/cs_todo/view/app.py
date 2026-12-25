@@ -22,7 +22,6 @@ from cs_todo.models.quadrant import Level, Quadrant
 from cs_todo.models.state import TaskDraft, ViewState
 from cs_todo.view.design import (
     QUADRANT_COLOR,
-    TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SECONDARY,
 )

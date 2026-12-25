@@ -229,6 +229,8 @@ def _test_repository(tmp: Path) -> None:
     check("删除任务", repo.delete_job(job.id or 0), True)
     check("运行记录一并删除", repo.list_runs(), [])
     check("删除不存在的任务", repo.delete_job(999), False)
+    # Windows 上连接池不释放会锁住临时目录里的 db 文件，退出时 rmtree 失败
+    repo.dispose()
 
 
 async def _test_scheduler_service(tmp: Path) -> None:

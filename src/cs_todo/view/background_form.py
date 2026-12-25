@@ -27,10 +27,16 @@ from cs_todo.models.constants import (
 )
 from cs_todo.models.enums import IntervalUnit, JobKind, ScheduleKind
 from cs_todo.view.design import JOB_KIND_ICON, TEXT_MUTED
-from cs_todo.view.due_picker import HOUR_OPTIONS, MINUTE_OPTIONS
+from cs_todo.view.due_picker import (
+    HOUR_OPTIONS,
+    MINUTE_OPTIONS,
+    TIME_BOX_WIDTH,
+    picked_int,
+)
 from cs_todo.view.formatting import format_datetime_label
 from cs_todo.view.segments import SegmentedChoice
 from cs_todo.view.task_form import (
+    CALENDAR_WIDTH,
     CONTROL_HEIGHT,
     FORM_LABEL_WIDTH,
     FORM_WIDTH,
@@ -46,8 +52,6 @@ __all__ = [
 
 #: 与任务表单同宽，两个对话框打开时不会看出两套尺寸。
 BACKGROUND_FORM_WIDTH: int = FORM_WIDTH
-#: 时刻对话框里月历的宽度（与任务截止时间选择器一致）。
-CALENDAR_WIDTH: int = 360
 
 _KIND_ITEMS: tuple[tuple[str, str, ui.IconData | None], ...] = tuple(
     (
@@ -119,15 +123,6 @@ def _row(label: str, control: ui.Control, *, required: bool = False) -> ui.Contr
     )
 
 
-def _picked_int(event: ui.ControlEvent, fallback: int) -> int:
-    """从 SelectBox 事件里取整数；读不到或非法时退回 fallback。"""
-    raw = getattr(getattr(event, "control", None), "value", None)
-    try:
-        return int(str(raw))
-    except (TypeError, ValueError):
-        return fallback
-
-
 def _clock_selector(
     hour: int,
     minute: int,
@@ -144,9 +139,9 @@ def _clock_selector(
             ui.SelectBox(
                 options=list(HOUR_OPTIONS),
                 value=f"{hour:02d}",
-                width=70,
+                width=TIME_BOX_WIDTH,
                 dense=True,
-                on_change=lambda event: on_hour(_picked_int(event, hour)),
+                on_change=lambda event: on_hour(picked_int(event, hour)),
             ).ui(),
             ui.Text(
                 ":",
@@ -157,9 +152,9 @@ def _clock_selector(
             ui.SelectBox(
                 options=list(MINUTE_OPTIONS),
                 value=f"{minute:02d}",
-                width=70,
+                width=TIME_BOX_WIDTH,
                 dense=True,
-                on_change=lambda event: on_minute(_picked_int(event, minute)),
+                on_change=lambda event: on_minute(picked_int(event, minute)),
             ).ui(),
         ],
     )

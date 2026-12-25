@@ -30,10 +30,12 @@ __all__ = [
     "TimeSelector",
     "hour_options",
     "minute_options",
+    "picked_int",
 ]
 
-#: 下拉框宽度：两位数 + 展开箭头，刚好够用又不把整行撑出月历的宽度。
-TIME_BOX_WIDTH: int = 70
+#: 下拉框宽度：两位数 + 展开箭头 + 左右内边距（cs-ui 1.2 的 ``SelectBox`` 把箭头
+#: 交给原生 ``Dropdown`` 自己画，宽度 70 会把「12」裁成一个「1」——真机实测）。
+TIME_BOX_WIDTH: int = 84
 
 #: 分段切换的两个逻辑值（显示文案是“定时 / 全天”）。
 _TIMED: str = "timed"
@@ -57,11 +59,12 @@ def minute_options() -> tuple[str, ...]:
     return MINUTE_OPTIONS
 
 
-def _picked_int(event: ui.ControlEvent, fallback: int) -> int:
+def picked_int(event: ui.ControlEvent, fallback: int) -> int:
     """从下拉事件里取新值并转成整数；读不到或不是数字时退回 ``fallback``。
 
     ``SelectBox`` 在回调前已把选中 key 写回控件（下拉的 ``value`` 是补零字符串）。
     这里只认它、不做文本解析之外的猜测：非法输入不会把时刻改成越界值。
+    任务截止时刻与后台任务的时刻选择共用这一份解析，避免两处各写一份漂移。
     """
     raw = getattr(getattr(event, "control", None), "value", None)
     try:
@@ -84,7 +87,7 @@ def _time_box(
         width=TIME_BOX_WIDTH,
         dense=True,
         disabled=disabled,
-        on_change=lambda event: on_pick(_picked_int(event, value)),
+        on_change=lambda event: on_pick(picked_int(event, value)),
     ).ui()
 
 

@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import ui
+from ui.core.events import truthy
 
 from cs_todo.models.background import (
     BackgroundJob,
@@ -160,7 +161,7 @@ def BackgroundJobRow(view: BackgroundJobView, *, actions: BackgroundActions) -> 
     icon = JOB_KIND_ICON.get(job.kind, ui.Icons.SCHEDULE)
 
     def handle_hover(event: ui.HoverEvent) -> None:
-        value = str(getattr(event, "data", "")).lower() == "true"
+        value = truthy(event.data)
         if value != hovered:
             set_hovered(value)
 

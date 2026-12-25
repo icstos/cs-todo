@@ -45,8 +45,8 @@ def SearchBar(
         ),
         text_size=ui.FONT_SIZE["small"] + 1,
         height=ui.CONTROL_HEIGHT["md"],
-        # 新语法：描边用 OutlineInputBorder + 状态字典；旧的 border_color /
-        # focused_border_color / border_radius 在 flet 1.1 已标记废弃。
+        # 描边统一走 OutlineInputBorder + 状态字典：旧的 border_color /
+        # focused_border_color / border_radius 在 flet 1.2 已弃用、1.3 删除。
         border={
             ui.ControlState.DEFAULT: ui.OutlineInputBorder(
                 border_radius=ui.RADIUS["md"],

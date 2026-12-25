@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import date
 
 import ui
+from ui.core.events import truthy
 
 from cs_todo.models.agenda import (
     WEEKDAY_LABELS,
@@ -205,7 +206,7 @@ def EntryChip(entry: AgendaEntry, *, on_open: TaskHandler) -> ui.Control:
         alignment=ui.Alignment.CENTER_LEFT,
         tooltip=_entry_tooltip(entry),
         on_click=lambda _: on_open(entry.task.id or 0),
-        on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
+        on_hover=lambda event: set_hovered(truthy(event.data)),
         content=ui.Text(
             # 时间与标题写在同一个 Text 里（而不是两个控件并排）：宽度不够时
             # 省略的是**整串的尾巴**，读者先看到时间、再看标题 —— 两个控件并排的
@@ -314,7 +315,7 @@ def _day_cell(
         padding=ui.Padding.only(left=6, right=6, top=3, bottom=3),
         tooltip=hint,
         on_click=lambda _: on_open_day(day),
-        on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
+        on_hover=lambda event: set_hovered(truthy(event.data)),
         content=ui.Column(
             spacing=_CHIP_GAP,
             tight=True,
@@ -445,7 +446,7 @@ def _week_task(entry: AgendaEntry, *, on_open: TaskHandler) -> ui.Control:
         padding=ui.Padding.symmetric(horizontal=6, vertical=5),
         tooltip=_entry_tooltip(entry),
         on_click=lambda _: on_open(entry.task.id or 0),
-        on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
+        on_hover=lambda event: set_hovered(truthy(event.data)),
         content=ui.Column(
             spacing=1,
             tight=True,
@@ -806,7 +807,7 @@ def AgendaChip(entry: AgendaEntry, *, on_open: TaskHandler) -> ui.Control:
         alignment=ui.Alignment.CENTER_LEFT,
         tooltip=_entry_tooltip(entry),
         on_click=lambda _: on_open(task.id or 0),
-        on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
+        on_hover=lambda event: set_hovered(truthy(event.data)),
         ink=True,
         ink_color=ui.state_layer("hover", role=ui.Colors.ON_SURFACE),
         content=ui.Row(

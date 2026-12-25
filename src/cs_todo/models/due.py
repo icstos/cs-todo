@@ -16,7 +16,7 @@
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import datetime, time
 
 from cs_todo.models.enums import TaskStatus
 from cs_todo.models.task import Task

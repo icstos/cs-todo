@@ -105,8 +105,8 @@ structure where the UI never touches the database and the business rules never t
 ## Requirements
 
 - Python ≥ 3.12
-- **cs-ui**, importable as `ui`, in the same environment. It pulls in `flet` and `flet-charts`;
-  this project never imports flet directly.
+- **cs-ui ≥ 1.2.0**, importable as `ui`, in the same environment (flet 1.2.0 baseline). It pulls in
+  `flet` and `flet-charts`; this project never imports flet directly.
 - `sqlmodel`, `apscheduler` and `flet-notifications` (declared in `pyproject.toml`; the
   notifications extension should match the flet 1.2 series used by cs-ui)
 
@@ -180,9 +180,11 @@ stay paused, and a one-shot job whose grace period has passed is marked «已错
 ```
 cs-todo/
 ├── main.py                  # thin entry: sys.path bootstrap + run()
+├── AGENTS.md                # project map & guard rails for developers / AI agents
 ├── pyproject.toml           # src layout, `cs-todo` console script
 ├── scripts/
 │   ├── check_architecture.py# AST guard for layers and annotations
+│   ├── test_ui_contract.py  # cs-ui 1.2 contract: versions, public API, deprecated usage
 │   ├── test_due_time.py     # due-time rules: pure functions + migration & storage round-trip
 │   └── test_background.py   # background jobs: rules, persistence, async schedule & restore
 └── src/cs_todo/
@@ -213,15 +215,20 @@ else. The view model holds immutable state and publishes a single callback; the 
 
 ```bash
 python scripts/check_architecture.py   # static layering + annotation guard
+python scripts/test_ui_contract.py     # cs-ui 1.2 / flet 1.2 contract guard
 python scripts/test_due_time.py        # due-time rule table + legacy migration + storage round-trip
 python scripts/test_background.py      # background jobs: rules / persistence / async schedule & restore
 ```
 
-The first is a static AST pass, no app launch needed. It verifies the one-way dependency graph, that
-high layers import only ports, that nothing does a dynamic import, that only `view/` touches `ui`,
-and that every function is fully annotated. Currently: **5 layers / 51 modules, all green.**
-`test_due_time.py` runs 53 assertions against a throwaway SQLite file (default time, minute
-flooring, the three overdue tiers, wording tables, calendar placement, write contract).
+`check_architecture.py` is a static AST pass, no app launch needed. It verifies the one-way
+dependency graph, that high layers import only ports, that nothing does a dynamic import, that only
+`view/` touches `ui`, and that every function is fully annotated. Currently: **5 layers / 51 modules, all green.**
+`test_ui_contract.py` runs 19 assertions: the cs-ui / flet 1.2 version baseline, that every `ui`
+name the source touches still exists, that deprecated input-border fields and the old
+`dropdownm2` / `DataTable2` entries never come back, plus the `SegmentedButton` set semantics,
+hover-payload normalisation, keyboard-enum normalisation, calendar callback and the minimum
+`SelectBox` width. `test_due_time.py` runs 53 assertions against a throwaway SQLite file (default
+time, minute flooring, the three overdue tiers, wording tables, calendar placement, write contract).
 `test_background.py` runs 76 assertions with temporary databases and scripts (rule validation,
 script commands, persistence, interval reminders, script success / failure, periodic refresh,
 pause / resume, restart restore, failure isolation, shutdown cleanup and view-model events); its
@@ -244,6 +251,10 @@ exit code is the verdict and your real data is never touched.
   fallback chain) is applied once through the theme, and every text style cs-ui hands to Flutter
   carries the family with it — a `TextStyle` replaces the inherited one rather than merging, so a
   style that only sets size would silently drop back to the platform font.
+- Developers and AI agents: start from [AGENTS.md](AGENTS.md) for the project map, red lines and
+  verification flow. The cs-ui 1.2.0 adaptations (set-based segmented selection, hover / keyboard
+  normalisation, state-dict input borders, minimum `SelectBox` width) are pinned by
+  `scripts/test_ui_contract.py`.
 
 
 内容由AI生成

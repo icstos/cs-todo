@@ -47,6 +47,7 @@ from cs_todo.view.formatting import format_datetime_label, format_timestamp
 from cs_todo.view.segments import SegmentedChoice
 
 __all__ = [
+    "CALENDAR_WIDTH",
     "FORM_LABEL_WIDTH",
     "FORM_WIDTH",
     "CalendarBuffer",
@@ -67,8 +68,10 @@ FORM_WIDTH: int = 460
 #: 一行高出一截，整张表单看着就像没做完。
 CONTROL_HEIGHT: int = 31
 
-#: 日期对话框里月历的宽度。日历会吃满父容器，这里定宽才有"一张日历"的样子。
-CALENDAR_WIDTH: int = 360
+#: 日期对话框的宽度（月历吃满它，时刻条也在同一列里）。
+#: 420 而不是 360：时刻条一行要放「图标 + 时间 + 两个 84 宽的下拉 + 冒号 + 定时/全天」
+#: —— cs-ui 1.2 的下拉自带展开箭头，360 会把两位数裁成一位（真机截图确认过）。
+CALENDAR_WIDTH: int = 420
 
 #: 新任务的默认落点：重要、但不紧急 —— 刚记下来的事多半还得挑时间做。
 DEFAULT_IMPORTANCE: str = Level.HIGH.value

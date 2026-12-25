@@ -22,16 +22,13 @@ type ChoiceHandler = Callable[[str], None]
 
 
 def _picked(event: ui.ControlEvent) -> list[str]:
-    """取选中值：``data`` 优先，拿不到再读控件自己的 ``selected``。
+    """取选中值：``e.data``（选中值列表）优先，拿不到再读控件的 ``selected`` 集合。
 
-    不同 flet 版本里 ``data`` 可能是列表、也可能为空；只认其中一个，
-    升级后就会出现「点了没反应」。
+    flet 1.2 / cs-ui 1.2 起 ``SegmentedButton.selected`` 就是 ``set[str]``，
+    回调载荷仍是列表；两条路径都按可迭代对象归一成列表，不再猜版本。
     """
-    data = getattr(event, "data", None)
-    if isinstance(data, list):
-        return [str(item) for item in data]
-    selected = getattr(getattr(event, "control", None), "selected", None)
-    return [str(item) for item in (selected or [])]
+    values = event.data or getattr(event.control, "selected", None) or ()
+    return [str(item) for item in values]
 
 
 def SegmentedChoice(
@@ -63,7 +60,7 @@ def SegmentedChoice(
             ui.Segment(value=value, label=label, icon=icon)
             for value, label, icon in items
         ],
-        selected=[selected],
+        selected={selected},
         allow_empty_selection=False,
         show_selected_icon=False,
         disabled=disabled,

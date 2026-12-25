@@ -30,7 +30,6 @@ from cs_todo.models.background import (
     BackgroundJob,
     BackgroundJobDraft,
     BackgroundJobView,
-    BackgroundRun,
     BackgroundView,
     JobRuntime,
 )

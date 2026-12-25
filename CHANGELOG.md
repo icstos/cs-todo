@@ -1,3 +1,31 @@
+# 变更记录
+
+## 2026-12-25 适配 cs-ui 1.2.0（flet 1.2.0 正式版）
+
+cs-ui 今日提交至 1.2.0：基线改为 flet 1.2.0 正式版，清理旧版兼容与冗余元素，
+`SelectBox` 改由原生 `Dropdown` 自己画展开箭头，`SegmentedButton.selected` 固定为
+`set[str]`，并公开 `ui.core.events.truthy`。本项目按实际用到的地方完成适配，同时补齐
+面向开发者 / AI Agent 的护栏与导航：
+
+| 位置 | 改动 |
+| --- | --- |
+| `view/due_picker.py` / `view/background_form.py` | 时刻下拉宽度 70 → 84（cs-ui 1.2 自带箭头，70 会把「12」裁成「1」）；两处共用 `TIME_BOX_WIDTH` 与 `picked_int`，消除重复实现 |
+| `view/task_form.py` / `view/background_form.py` | 日期时间选择对话框宽度 360 → 420（放得下 84 宽的时刻下拉 + 定时/全天分段）；后台任务复用同一个 `CALENDAR_WIDTH` |
+| `view/segments.py` | 按 flet 1.2 语义传 `selected={...}`；`_picked` 统一读 `e.data` 列表 / 控件选中集合，去掉跨版本猜测 |
+| `view/hooks.py` | 新增 `shortcut_of(event)`：把 `ft.KeyboardKey` 枚举键归一为 `str`，`Shortcut.key` 契约始终是字符串 |
+| `view/sidebar.py` / `task_item.py` / `quadrants.py` / `calendar.py` / `background.py` | 悬停载荷统一交给 `ui.core.events.truthy`，不再逐处手写字符串比较 |
+| `view/design.py` / `search_bar.py` / 多处无用导入 | 去掉图标 `hasattr` 兼容分支与过期注释；清理未使用导入与局部变量 |
+| `scripts/test_ui_contract.py`（新增，19 断言） | 护栏：cs-ui / flet 1.2 版本基线、源码用到的 `ui` 公共名字齐全、已弃用输入框边框 / `dropdownm2` / `DataTable2` 不回流、分段 set 语义、悬停与键盘归一、日历回调、下拉宽度下限 |
+| `scripts/test_background.py` | `_test_repository` 结束释放 SQLite 连接（Windows 上不再锁住临时库导致自检退出码为 1） |
+| `AGENTS.md`（新增） | 开发者 / AI Agent 项目导航：定位、架构红线、cs-ui 1.2 适配口径、场景 → 文件地图、标准验证与真机探针注意事项 |
+| `README.md` / `README_CN.md` | 环境要求标为 cs-ui ≥ 1.2.0；项目结构、自检命令与断言数同步更新 |
+
+验证：`check_architecture.py`（5 层 / 51 模块）、`compileall`、`test_ui_contract.py`（19）、
+`test_due_time.py`（53）、`test_background.py`（76）全部通过；真机截图核对截止时间选择器、
+后台任务表单、日历月视图与四象限在 1024×720 与 820×560 下均无裁切 / 溢出。
+
+---
+
 完善后台任务，集成基于 APScheduler 的统一后台任务与定时调度能力，覆盖「间隔循环通知、指定时间提醒、定时运行脚本、周期数据刷新」四大核心场景。
 ## 核心技术选型与规则
 1. **调度器核心**：`apscheduler.schedulers.asyncio.AsyncIOScheduler`

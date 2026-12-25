@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 import ui
+from ui.core.events import truthy
 
 from cs_todo.models.enums import TaskStatus
 from cs_todo.models.state import TaskRow
@@ -59,8 +60,8 @@ def TaskRowItem(
     accent = QUADRANT_COLOR[quadrant]
 
     def handle_hover(event: ui.HoverEvent) -> None:
-        # event.data 是 "true"/"false" 字符串，比较前先归一。
-        value = str(getattr(event, "data", "")).lower() == "true"
+        # 悬停载荷可能是 bool，也可能是 "true"/"false" 字符串；交给 cs-ui 归一。
+        value = truthy(event.data)
         if value != hovered:
             set_hovered(value)
 

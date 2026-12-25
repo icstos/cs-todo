@@ -19,6 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 import ui
+from ui.core.events import truthy
 
 from cs_todo.models.enums import Section
 from cs_todo.view import design as T
@@ -97,7 +98,7 @@ def _sidebar_row(
             left=left - T.SIDEBAR_SELECTED_BAR, right=right, top=top, bottom=bottom
         ),
         on_click=lambda _: on_select(),
-        on_hover=lambda event: set_hovered(str(event.data).lower() == "true"),
+        on_hover=lambda event: set_hovered(truthy(event.data)),
         content=ui.Row(
             spacing=ui.SPACE["2"],
             vertical_alignment=ui.CrossAxisAlignment.CENTER,

@@ -25,6 +25,7 @@ from cs_todo.viewmodel.ports import TodoViewModel
 __all__ = [
     "WindowFocusState",
     "chain_keyboard_handlers",
+    "shortcut_of",
     "use_background_alerts",
     "use_notices",
     "use_shortcuts",
@@ -208,6 +209,16 @@ def use_background_alerts(
     ui.use_effect(setup, [vm.alert_seq])
 
 
+def shortcut_of(event: ui.KeyboardEvent) -> Shortcut:
+    """把原生键盘事件翻译成纯数据手势。
+
+    flet 1.2 的 ``event.key`` 是 ``ft.KeyboardKey`` 枚举（与自己的字符串值相等）；
+    这里统一转成字符串，使 :class:`Shortcut` 的契约始终是 ``str``，
+    视图模型可以脱离 flet 类型比较 ``"N"`` / ``"F"`` / ``"Escape"``。
+    """
+    return Shortcut(key=str(event.key), ctrl=bool(event.ctrl))
+
+
 def use_shortcuts(page: ui.Page, vm: TodoViewModel) -> None:
     """绑定页面级快捷键，视图只做事件翻译。
 
@@ -222,7 +233,7 @@ def use_shortcuts(page: ui.Page, vm: TodoViewModel) -> None:
         def handler(event: ui.KeyboardEvent) -> None:
             if getattr(event, "shift", False):
                 return
-            vm.on_shortcut(Shortcut(key=event.key, ctrl=bool(event.ctrl)))
+            vm.on_shortcut(shortcut_of(event))
 
         chained = chain_keyboard_handlers(previous, handler)
         page.on_keyboard_event = chained
